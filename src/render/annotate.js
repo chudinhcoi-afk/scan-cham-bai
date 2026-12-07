@@ -52,14 +52,22 @@ export function drawMark(ctx, verdict, x, y, s) {
   ctx.restore();
 }
 
-function wavy(ctx, x0, x1, y, amp) {
+// Khoanh tròn đỏ (hình bầu dục, nét tay) quanh chỗ bắt đầu sai. Trả về điểm mép phải để nối sang lề.
+export function circleError(ctx, box, W, H) {
+  const [y0, x0, y1, x1] = box.map((v, i) => (v / 1000) * (i % 2 === 0 ? H : W));
+  const pad = Math.max(6, W * 0.008);
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const rx = Math.max((x1 - x0) / 2 + pad, W * 0.02), ry = Math.max((y1 - y0) / 2 + pad, W * 0.015);
+  ctx.save();
+  ctx.strokeStyle = RED;
+  ctx.lineWidth = Math.max(2.5, W * 0.0028);
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  const step = amp * 2;
-  ctx.moveTo(x0, y);
-  for (let x = x0, k = 0; x < x1; x += step, k++) {
-    ctx.quadraticCurveTo(x + step / 2, y + (k % 2 ? -amp : amp), x + step, y);
-  }
+  // vòng hơi chéo và vẽ quá một chút như bút giáo viên
+  ctx.ellipse(cx, cy, rx, ry, -0.04, -0.35, Math.PI * 2 + 0.25);
   ctx.stroke();
+  ctx.restore();
+  return { x: Math.min(W, cx + rx), y: cy };
 }
 
 export function wrapText(ctx, text, maxW) {
@@ -129,6 +137,8 @@ export function renderGradedPage(page, items, opts = {}) {
   for (const it of items) {
     const col = markColor(it.verdict);
     let anchorY;
+    let errorAnchor = null;
+    if (!it.box && it.errorBox) errorAnchor = circleError(ctx, it.errorBox, W, H);
     if (it.box) {
       const [y0, x0, y1, x1] = it.box.map((v, i) => (v / 1000) * (i % 2 === 0 ? H : W));
       const mx = Math.min(W - s * 0.7, x1 + s * 0.6);
@@ -141,14 +151,7 @@ export function renderGradedPage(page, items, opts = {}) {
       ctx.fillText(pointsLabel(it), mx, my + s * 0.95);
       ctx.restore();
       anchorY = my;
-      if (it.errorBox) {
-        const [ey0, ex0, ey1, ex1] = it.errorBox.map((v, i) => (v / 1000) * (i % 2 === 0 ? H : W));
-        ctx.save();
-        ctx.strokeStyle = RED;
-        ctx.lineWidth = Math.max(2, W * 0.0022);
-        wavy(ctx, ex0, ex1, ey1 + 3, Math.max(3, W * 0.003));
-        ctx.restore();
-      }
+      if (it.errorBox) errorAnchor = circleError(ctx, it.errorBox, W, H);
       if (opts.focusId === it.id) {
         ctx.save();
         ctx.strokeStyle = BLUE; ctx.setLineDash([8, 6]); ctx.lineWidth = 3;
@@ -156,7 +159,9 @@ export function renderGradedPage(page, items, opts = {}) {
         ctx.restore();
       }
     }
-    notes.push({ it, anchorY, anchorX: it.box ? Math.min(W - s * 0.7, (it.box[3] / 1000) * W + s * 0.6) : null });
+    // Lời sửa ở lề nối với vòng khoanh chỗ sai (nếu có), không thì nối với dấu chấm
+    if (errorAnchor) notes.push({ it, anchorY: errorAnchor.y, anchorX: errorAnchor.x, fromError: true });
+    else notes.push({ it, anchorY, anchorX: it.box ? Math.min(W - s * 0.7, (it.box[3] / 1000) * W + s * 0.6) : null });
   }
 
   // Lời phê ở lề, xếp theo vị trí, không chồng lên nhau
@@ -174,7 +179,9 @@ export function renderGradedPage(page, items, opts = {}) {
       ctx.font = `${fs}px system-ui, sans-serif`;
       const body = [];
       if (it.comment) body.push(...wrapText(ctx, it.comment, maxW));
-      if (it.verdict !== 'dung' && it.correctAnswer) body.push(...wrapText(ctx, 'Đáp án: ' + it.correctAnswer, maxW));
+      const fixLines = it.fix && it.verdict !== 'dung' ? wrapText(ctx, 'Sửa: ' + it.fix, maxW) : [];
+      body.push(...fixLines.map((t) => ({ t, fix: true })));
+      if (it.verdict !== 'dung' && it.correctAnswer && !it.fix) body.push(...wrapText(ctx, 'Đáp án: ' + it.correctAnswer, maxW));
       const showBody = body.length > 0;
       // Câu đúng không có lời phê thì không cần ghi ở lề (đã có dấu tại chỗ)
       if (!showBody && it.box && it.verdict === 'dung' && !it.needsReview) continue;
@@ -186,14 +193,19 @@ export function renderGradedPage(page, items, opts = {}) {
         ctx.save();
         ctx.strokeStyle = col; ctx.globalAlpha = 0.35; ctx.lineWidth = Math.max(1, W * 0.0012);
         ctx.setLineDash([6, 5]);
-        ctx.beginPath(); ctx.moveTo(n.anchorX + s * 0.5, n.anchorY); ctx.lineTo(W + pad * 0.6, y + lineH * 0.6); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(n.anchorX + (n.fromError ? 0 : s * 0.5), n.anchorY); ctx.lineTo(W + pad * 0.6, y + lineH * 0.6); ctx.stroke();
         ctx.restore();
       }
       ctx.fillStyle = col;
       ctx.font = `bold ${fs}px system-ui, sans-serif`;
       ctx.fillText(head, W + pad, y + fs);
       ctx.font = `${fs}px system-ui, sans-serif`;
-      body.forEach((ln, k) => ctx.fillText(ln, W + pad, y + fs + lineH * (k + 1)));
+      body.forEach((ln, k) => {
+        const isFix = typeof ln === 'object';
+        ctx.font = `${isFix ? 'bold ' : ''}${fs}px system-ui, sans-serif`;
+        ctx.fillStyle = isFix ? BLUE : col;
+        ctx.fillText(isFix ? ln.t : ln, W + pad, y + fs + lineH * (k + 1));
+      });
       cursor = y + blockH;
     }
   }
@@ -266,7 +278,7 @@ export function renderSummaryPages(items, t, meta = {}) {
       p: [pointsLabel(it)],
       sa: wrapText(ctx, it.studentAnswer, cols[3].w - 14).slice(0, 4),
       ca: wrapText(ctx, it.correctAnswer, cols[4].w - 14).slice(0, 4),
-      cm: wrapText(ctx, it.comment, cols[5].w - 14).slice(0, 5),
+      cm: wrapText(ctx, [it.comment, it.fix && it.verdict !== 'dung' ? 'Sửa: ' + it.fix : ''].filter(Boolean).join(' · '), cols[5].w - 14).slice(0, 6),
     };
     const rows = Math.max(1, ...Object.values(cells).map((a) => a.length));
     const h = rows * lineH + 14;

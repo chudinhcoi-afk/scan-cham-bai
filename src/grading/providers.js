@@ -225,7 +225,9 @@ async function callMock({ parts, json, signal }) {
       const pts = v === 'dung' ? 0.5 : v === 'mot_phan' ? 0.25 : 0;
       const y = 120 + k * 210;
       items.push({
-        q: String(q), page, box: [y, 80, y + 150, 900], error_box: v === 'sai' ? [y + 60, 120, y + 100, 700] : [],
+        q: String(q), page, box: [y, 80, y + 150, 900], error_box: v === 'sai' || v === 'mot_phan' ? [y + 55, 330, y + 105, 520] : [],
+        error_text: v === 'sai' ? '2x = 4' : v === 'mot_phan' ? 'x = 3' : '',
+        fix: v === 'sai' ? `2x = ${q + 4} − ${q} ⇒ x = ${(4) / 2}` : v === 'mot_phan' ? 'Thử lại x vào phương trình rồi kết luận' : '',
         verdict: v, points: pts, max_points: max, student_answer: 'x = ' + q, correct_answer: 'x = ' + (q + (v === 'dung' ? 0 : 1)),
         comment: v === 'sai' ? 'Sai dấu khi chuyển vế ở dòng 2' : v === 'mot_phan' ? 'Thiếu kết luận, chưa đối chiếu điều kiện' : v === 'khong_doc_duoc' ? 'Chữ bị nhoè, không đọc được' : '',
         needs_review: v === 'khong_doc_duoc', continues: false,

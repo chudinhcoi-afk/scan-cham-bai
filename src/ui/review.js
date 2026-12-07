@@ -37,6 +37,7 @@ export async function renderReview(project, body) {
   let cur = 0;
   let focusId = null;
   let placing = null; // mục đang chờ chạm để đặt vị trí
+  let placingKind = 'box'; // 'box': dấu chấm, 'error': vòng khoanh chỗ sai
 
   const save = async () => {
     project.updatedAt = Date.now();
@@ -96,8 +97,14 @@ export async function renderReview(project, body) {
     const X = fx * 1000, Y = fy * 1000;
     if (placing) {
       const it = placing;
-      const hgt = it.box ? it.box[2] - it.box[0] : 80, wid = it.box ? it.box[3] - it.box[1] : 300;
-      it.box = [Math.max(0, Y - hgt / 2), Math.max(0, X - wid), Math.min(1000, Y + hgt / 2), Math.min(1000, X)];
+      if (placingKind === 'error') {
+        // Chạm vào giữa chỗ sai -> khoanh vòng quanh điểm chạm
+        const hgt = it.errorBox ? it.errorBox[2] - it.errorBox[0] : 45, wid = it.errorBox ? it.errorBox[3] - it.errorBox[1] : 160;
+        it.errorBox = [Math.max(0, Y - hgt / 2), Math.max(0, X - wid / 2), Math.min(1000, Y + hgt / 2), Math.min(1000, X + wid / 2)];
+      } else {
+        const hgt = it.box ? it.box[2] - it.box[0] : 80, wid = it.box ? it.box[3] - it.box[1] : 300;
+        it.box = [Math.max(0, Y - hgt / 2), Math.max(0, X - wid), Math.min(1000, Y + hgt / 2), Math.min(1000, X)];
+      }
       it.pageId = pages[cur].id;
       it.page = cur + 1;
       it.edited = true;
@@ -155,6 +162,8 @@ export async function renderReview(project, body) {
     const max = h('input', { type: 'number', step: '0.05', min: 0, value: it.max || '', placeholder: '?', class: 'num', onchange: (e) => { it.max = Math.max(0, Number(e.target.value) || 0); changed(it); } });
     const comment = h('textarea', { rows: 2, placeholder: 'Lời phê', onchange: (e) => { it.comment = e.target.value.trim(); changed(it); } });
     comment.value = it.comment;
+    const fix = h('textarea', { rows: 2, class: 'fix', placeholder: 'Cách sửa (viết lại bước đúng)', onchange: (e) => { it.fix = e.target.value.trim(); changed(it); } });
+    fix.value = it.fix || '';
     const pIdx = pageIndex.get(it.pageId) ?? 0;
     return h('div', { class: 'item' + (it.needsReview ? ' review' : '') + ' v-' + it.verdict, id: 'it-' + it.id },
       h('div', { class: 'row space' },
@@ -163,17 +172,30 @@ export async function renderReview(project, body) {
       ),
       h('div', { class: 'row wrap' }, verdict, h('span', { class: 'pts' }, pts, ' / ', max)),
       it.studentAnswer || it.correctAnswer ? h('div', { class: 'small muted' }, it.studentAnswer ? `HS: ${it.studentAnswer}` : '', it.studentAnswer && it.correctAnswer ? '  ·  ' : '', it.correctAnswer ? `Đáp án: ${it.correctAnswer}` : '') : null,
+      it.errorText ? h('div', { class: 'small err-text' }, `Chỗ sai: ${it.errorText}`) : null,
       comment,
+      it.verdict !== 'dung' || it.fix ? fix : null,
       h('div', { class: 'row wrap' },
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: it.needsReview, onchange: (e) => { it.needsReview = e.target.checked; changed(it, true); } }), ' Cần xem lại'),
         h('button', { class: 'btn small', onclick: () => {
           placing = it;
+          placingKind = 'box';
           cur = pIdx;
           drawPage();
           placeHint.textContent = `Chạm lên trang vào mép phải phần bài làm của Câu ${it.q} để đặt dấu.`;
           placeHint.style.display = '';
           pageImg.scrollIntoView({ behavior: 'smooth' });
-        } }, '📍 Đặt vị trí'),
+        } }, '📍 Đặt dấu'),
+        it.verdict !== 'dung' ? h('button', { class: 'btn small', onclick: () => {
+          placing = it;
+          placingKind = 'error';
+          cur = pIdx;
+          drawPage();
+          placeHint.textContent = `Chạm vào chỗ bắt đầu sai của Câu ${it.q} để khoanh tròn.`;
+          placeHint.style.display = '';
+          pageImg.scrollIntoView({ behavior: 'smooth' });
+        } }, it.errorBox ? '⭕ Khoanh lại' : '⭕ Khoanh chỗ sai') : null,
+        it.errorBox ? h('button', { class: 'btn small', onclick: async () => { it.errorBox = null; await changed(it, true); } }, 'Bỏ khoanh') : null,
         h('button', { class: 'btn small danger', onclick: async () => {
           if (!confirm(`Xoá Câu ${it.q}?`)) return;
           for (const b of project.batches) b.items = b.items.filter((x) => x !== it);
@@ -197,7 +219,7 @@ export async function renderReview(project, body) {
     const b = project.batches.find((x) => x.pageIds.includes(pg.id)) || project.batches[0];
     const it = {
       id: 'm' + Date.now().toString(36), q: q.trim(), page: cur + 1, pageId: pg.id, box: null, errorBox: null,
-      verdict: 'sai', points: 0, max: 0, studentAnswer: '', correctAnswer: '', comment: '', needsReview: false, continues: false, batch: b.id ?? b.index, edited: true,
+      verdict: 'sai', points: 0, max: 0, studentAnswer: '', correctAnswer: '', comment: '', fix: '', errorText: '', needsReview: false, continues: false, batch: b.id ?? b.index, edited: true,
     };
     b.items.push(it);
     if (b.status !== 'done') b.status = 'done';
@@ -205,6 +227,7 @@ export async function renderReview(project, body) {
     await save();
     drawScore(); drawList();
     placing = it;
+    placingKind = 'box';
     placeHint.textContent = `Chạm lên trang để đặt dấu cho Câu ${it.q}.`;
     placeHint.style.display = '';
     pageImg.scrollIntoView({ behavior: 'smooth' });
@@ -247,12 +270,12 @@ export async function renderReview(project, body) {
 
   const exportCsv = () => {
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const head = ['Câu', 'Trang', 'Kết quả', 'Điểm', 'Tối đa', 'HS trả lời', 'Đáp án', 'Nhận xét', 'Cần xem lại'];
+    const head = ['Câu', 'Trang', 'Kết quả', 'Điểm', 'Tối đa', 'HS trả lời', 'Đáp án', 'Chỗ sai', 'Cách sửa', 'Nhận xét', 'Cần xem lại'];
     const lines = [head.map(esc).join(',')].concat(items.map((it) => [
-      it.q, (pageIndex.get(it.pageId) ?? 0) + 1, VERDICTS[it.verdict], it.points, it.max || '', it.studentAnswer, it.correctAnswer, it.comment, it.needsReview ? 'x' : '',
+      it.q, (pageIndex.get(it.pageId) ?? 0) + 1, VERDICTS[it.verdict], it.points, it.max || '', it.studentAnswer, it.correctAnswer, it.errorText, it.fix, it.comment, it.needsReview ? 'x' : '',
     ].map(esc).join(',')));
     const t = totals(items, settings.scale);
-    lines.push('', [esc('Tổng'), '', '', t.points, t.max || '', '', '', esc(t.onScale != null ? `Quy về thang ${t.scale}: ${t.onScale}` : ''), ''].join(','));
+    lines.push('', [esc('Tổng'), '', '', t.points, t.max || '', '', '', '', '', esc(t.onScale != null ? `Quy về thang ${t.scale}: ${t.onScale}` : ''), ''].join(','));
     download(new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }), safeFileName(project.name) + ' - diem.csv');
   };
 

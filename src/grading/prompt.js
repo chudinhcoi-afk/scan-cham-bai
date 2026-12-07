@@ -20,7 +20,9 @@ export const RESULT_SCHEMA = {
           q: { type: 'string', description: 'Số câu/ý theo đề, vd "1", "2a", "Câu 3b"' },
           page: { type: 'integer', description: 'Số trang ghi ở góc ảnh bài làm' },
           box: { type: 'array', items: { type: 'number' }, description: '[ymin,xmin,ymax,xmax] 0-1000, hoặc []' },
-          error_box: { type: 'array', items: { type: 'number' }, description: 'Vị trí dòng sai đầu tiên, hoặc []' },
+          error_box: { type: 'array', items: { type: 'number' }, description: 'Khung sát chỗ BẮT ĐẦU sai, hoặc []' },
+          error_text: { type: 'string', description: 'Đoạn học sinh viết sai, chép nguyên văn' },
+          fix: { type: 'string', description: 'Cách sửa: viết lại bước đúng thay cho chỗ sai' },
           verdict: { type: 'string', enum: Object.keys(VERDICTS) },
           points: { type: 'number' },
           max_points: { type: 'number' },
@@ -30,7 +32,7 @@ export const RESULT_SCHEMA = {
           needs_review: { type: 'boolean' },
           continues: { type: 'boolean' },
         },
-        required: ['q', 'page', 'box', 'error_box', 'verdict', 'points', 'max_points', 'student_answer', 'correct_answer', 'comment', 'needs_review', 'continues'],
+        required: ['q', 'page', 'box', 'error_box', 'error_text', 'fix', 'verdict', 'points', 'max_points', 'student_answer', 'correct_answer', 'comment', 'needs_review', 'continues'],
         additionalProperties: false,
       },
     },
@@ -68,17 +70,20 @@ TRUNG THỰC KHI KHÔNG CHẮC
 
 VỊ TRÍ ĐỂ ĐÁNH DẤU
 - "box": khung bao phần bài làm của câu đó trên trang, dạng [ymin, xmin, ymax, xmax], toạ độ chuẩn hoá 0–1000 theo toàn bộ ảnh. Câu trắc nghiệm thì khung bao ô/chữ cái học sinh chọn. Không xác định được thì để [].
-- "error_box": khung bao dòng sai ĐẦU TIÊN trong bài tự luận (để giáo viên gạch chân). Không có thì [].
+- "error_box": khung bao SÁT chỗ BẮT ĐẦU SAI — biểu thức, con số hay kí hiệu sai đầu tiên mà từ đó bài làm đi sai (không bao cả dòng dài hay cả bài). Ứng dụng sẽ khoanh tròn đỏ đúng chỗ này. Bắt buộc với mọi câu "sai" hoặc "mot_phan" có trình bày; câu đúng hoặc bỏ trống thì [].
 - Bài làm một câu kéo sang trang sau: tạo mục ở trang bắt đầu; nếu trang sau không có trong lần gửi này thì đặt continues true và chấm phần thấy được.
 
 NHẬN XÉT
 - "comment": ngắn gọn (tối đa khoảng 20 từ), chỉ đúng chỗ sai và vì sao, vd "Sai dấu khi chuyển vế ở dòng 2". Câu đúng hoàn toàn có thể để trống.
+- "error_text": chép nguyên văn đoạn học sinh viết sai ở chỗ khoanh, vd "2x = 6 + 2".
+- "fix": SỬA LỖI — viết lại bước đúng thay cho chỗ sai, rồi đi tiếp tới kết quả nếu ngắn, vd "2x = 6 − 2 = 4 ⇒ x = 2". Viết ngắn gọn (tối đa khoảng 25 từ), kí hiệu toán thông thường (√, ², ⇒, ≤), không dùng LaTeX. Câu đúng thì để "".
+- Trắc nghiệm / trả lời ngắn chỉ có đáp án, không có trình bày: error_box là chỗ đáp án học sinh chọn, fix là đáp án đúng kèm lý do ngắn nếu cần.
 - "student_answer": đáp án/kết quả cuối của học sinh (ngắn).
 - "summary": 1–3 câu nhận xét chung về phần bài trong lần gửi này.
 
 ĐẦU RA
 Chỉ trả về MỘT đối tượng JSON hợp lệ, không có chữ nào ngoài JSON, đúng cấu trúc:
-{"items":[{"q":"1","page":1,"box":[ymin,xmin,ymax,xmax],"error_box":[],"verdict":"dung|sai|mot_phan|bo_trong|khong_doc_duoc","points":0.25,"max_points":0.25,"student_answer":"","correct_answer":"","comment":"","needs_review":false,"continues":false}],"summary":""}
+{"items":[{"q":"1","page":1,"box":[ymin,xmin,ymax,xmax],"error_box":[ymin,xmin,ymax,xmax],"error_text":"","fix":"","verdict":"dung|sai|mot_phan|bo_trong|khong_doc_duoc","points":0.25,"max_points":0.25,"student_answer":"","correct_answer":"","comment":"","needs_review":false,"continues":false}],"summary":""}
 Mỗi câu (hoặc mỗi ý nhỏ nếu đề chia điểm theo ý) là một mục. Nếu đề chia nhiều phần và đánh số lại từ 1 ở mỗi phần (vd Phần I, II, III), ghi q kèm số phần: "I.1", "II.3", "III.2". Sắp xếp theo thứ tự câu. Không bỏ sót câu nào có trong các trang được gửi.`;
 }
 

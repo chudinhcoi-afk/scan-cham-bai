@@ -111,6 +111,8 @@ export function normalizeItems(raw, { validPages, batchIndex }) {
         page,
         box: normBox(it.box),
         errorBox: normBox(it.error_box),
+        errorText: String(it.error_text ?? '').trim(),
+        fix: String(it.fix ?? it.correction ?? '').trim(),
         verdict: normVerdict(it.verdict, points, max),
         points: max > 0 ? Math.min(points, max) : points,
         max,
