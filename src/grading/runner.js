@@ -5,6 +5,7 @@ import { callAI, ProviderError } from './providers.js';
 import { systemPrompt, batchText, TRANSCRIBE_PROMPT } from './prompt.js';
 import { extractJson, normalizeItems } from './parse.js';
 import { blobToCanvas, stampForAI, canvasToBase64 } from '../scan/image.js';
+import { uid } from '../db.js';
 
 export const MAX_EXAM_IMAGES_PER_BATCH = 6;
 
@@ -14,6 +15,7 @@ export function planBatches(pages, size) {
   for (let i = 0; i < pages.length; i += n) {
     const chunk = pages.slice(i, i + n);
     batches.push({
+      id: uid(),
       index: batches.length,
       pageIds: chunk.map((p) => p.id),
       pageNums: chunk.map((_, k) => i + k + 1),
@@ -58,6 +60,11 @@ function toPageBox(box, bandFrac) {
 // Từ JSON thô của AI -> danh sách mục đã chuẩn hoá, gắn id trang thật
 export function itemsFromResponse(raw, batch, bandFracs) {
   const items = normalizeItems(raw, { validPages: batch.pageNums, batchIndex: batch.index });
+  const stamp = uid();
+  items.forEach((it, i) => {
+    it.id = `${stamp}-${i}`;
+    it.batch = batch.id ?? batch.index;
+  });
   for (const it of items) {
     const k = batch.pageNums.indexOf(it.page);
     it.pageId = batch.pageIds[k >= 0 ? k : 0];
@@ -113,6 +120,8 @@ async function gradeOne({ batch, totalBatches, pages, exam, settings, cfg, signa
     parts.push({ type: 'image', base64: img.base64, mime: 'image/jpeg' });
   }
   const res = await callAI(cfg, { system: systemPrompt(settings), parts, json: true, maxTokens: 32000, signal });
+  // Bị cắt mà lô còn nhiều trang: báo để tách lô, không cố đọc JSON dở dang
+  if (res.truncated && batch.pageIds.length > 1) return { items: [], summary: '', truncated: true };
   const raw = extractJson(res.text);
   const items = itemsFromResponse(raw, batch, bandFracs);
   return { items, summary: String(raw.summary || ''), truncated: res.truncated || raw.truncated };
@@ -171,6 +180,7 @@ export async function runGrading({ batches, pages, exam, settings, cfg, onUpdate
 function splitBatch(batches, batch, queue) {
   const at = batches.indexOf(batch);
   const singles = batch.pageIds.map((id, k) => ({
+    id: uid(),
     index: 0, pageIds: [id], pageNums: [batch.pageNums[k]],
     status: 'pending', error: '', items: [], summary: '',
   }));

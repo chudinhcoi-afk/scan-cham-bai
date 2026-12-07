@@ -9,7 +9,7 @@ Không cần máy chủ: mọi thứ chạy trong trình duyệt, ảnh và kho�
 1. **Trang**: chụp từng trang (hoặc chọn ảnh / PDF có sẵn). App tự tìm mép giấy, nắn thẳng, làm trắng nền. Bấm vào trang để kéo lại 4 góc, xoay, đổi bộ lọc.
 2. **Đề**: chọn "Không có đề riêng" nếu học sinh làm trên đề; hoặc chọn đề trong **Kho đề** (dùng chung cho cả lớp). Đề nhập được bằng chữ, ảnh chụp hoặc PDF, kèm đáp án/hướng dẫn chấm nếu có.
 3. **Chấm**, hai cách:
-   - **Tự động (API)**: Claude, OpenAI (và mọi dịch vụ tương thích OpenAI như OpenRouter, DeepSeek, Qwen, Ollama), Gemini. Nhập khoá trong Cài đặt.
+   - **Tự động (API)**: Claude, Gemini, OpenAI và các dịch vụ tương thích OpenAI có model đọc ảnh và cho phép gọi thẳng từ trình duyệt (vd OpenRouter; dịch vụ nào chặn trình duyệt thì dùng cách thủ công). Nhập khoá trong Cài đặt.
    - **Thủ công cho AI bất kỳ**: không cần khoá. Mỗi lô bấm "Gửi PDF" (chia sẻ sang app ChatGPT / Gemini / Claude… hoặc tải về), "Chép prompt" rồi dán vào cùng ô chat, sau đó dán câu trả lời của AI vào app.
 4. **Kết quả**: xem dấu chấm trên từng trang, sửa điểm, lời phê, đặt lại vị trí dấu; xuất **PDF đã chấm** (chia sẻ qua Zalo, Messenger…) và **bảng điểm CSV**.
 
@@ -34,7 +34,7 @@ npm install
 npm run dev
 ```
 
-`npm run dev` in ra địa chỉ mạng LAN (vd `http://192.168.1.5:5173`): mở trên điện thoại cùng Wi-Fi là dùng được (chụp ảnh qua ô chọn file không cần HTTPS).
+`npm run dev` in ra địa chỉ mạng LAN (vd `http://192.168.1.5:5173`): mở trên điện thoại cùng Wi-Fi là chụp, chấm được. Riêng nút **Chia sẻ** (gửi sang Zalo, app AI…) cần HTTPS nên qua LAN chỉ có **Tải về**; bản đăng trên GitHub Pages (HTTPS) thì chia sẻ được.
 
 ```bash
 npm test        # kiểm thử phần đọc/gộp kết quả

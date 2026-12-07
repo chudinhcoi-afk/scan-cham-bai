@@ -46,3 +46,36 @@ export async function shareFiles(files, text) {
   }
   return false;
 }
+
+// Điện thoại chỉ cho mở bảng chia sẻ ngay trong một lần chạm. Tạo file xong (mất vài giây)
+// thì hiện nút "Chia sẻ" để thầy/cô chạm lần nữa, kèm nút "Tải về" dự phòng.
+export function offerFile(file, { title = 'File đã sẵn sàng', hint } = {}) {
+  const canShare = !!navigator.canShare?.({ files: [file] });
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  const box = document.createElement('div');
+  box.className = 'modal';
+  box.innerHTML = `<div class="modal-head"><strong></strong><button class="icon-btn" aria-label="Đóng">×</button></div>
+    <div class="modal-body"><p class="small muted file-name"></p><p class="small muted hint"></p><div class="row wrap"></div></div>`;
+  box.querySelector('strong').textContent = title;
+  box.querySelector('.file-name').textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`;
+  box.querySelector('.hint').textContent = hint || (canShare ? 'Chọn Zalo, Messenger, ChatGPT, Gemini, Claude, Drive... trong bảng chia sẻ.' : 'Trình duyệt này không mở được bảng chia sẻ (cần HTTPS) — hãy tải file về.');
+  const close = () => bg.remove();
+  box.querySelector('.icon-btn').onclick = close;
+  bg.onclick = (e) => e.target === bg && close();
+  const row = box.querySelector('.row');
+  if (canShare) {
+    const b = document.createElement('button');
+    b.className = 'btn primary';
+    b.textContent = '📤 Chia sẻ';
+    b.onclick = () => navigator.share({ files: [file] }).then(close).catch(() => {});
+    row.append(b);
+  }
+  const d = document.createElement('button');
+  d.className = 'btn';
+  d.textContent = '⬇ Tải về';
+  d.onclick = () => { download(file, file.name); close(); };
+  row.append(d);
+  bg.append(box);
+  document.body.append(bg);
+}

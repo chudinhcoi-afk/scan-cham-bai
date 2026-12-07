@@ -7,7 +7,7 @@ import { loadSettings, aiConfig } from './settings.js';
 import { planBatches, runGrading, transcribeExam, examText, preparePageImage, prepareExamImage, itemsFromResponse, MAX_EXAM_IMAGES_PER_BATCH } from '../grading/runner.js';
 import { manualPrompt } from '../grading/prompt.js';
 import { extractJson } from '../grading/parse.js';
-import { canvasesToPdf, download, shareFiles, safeFileName } from '../render/pdf.js';
+import { canvasesToPdf, download, offerFile, safeFileName } from '../render/pdf.js';
 import { PROVIDERS } from '../grading/providers.js';
 import { renderReview } from './review.js';
 
@@ -122,9 +122,11 @@ async function pagesTab(project, body) {
         try {
           const cs = [];
           for (const p of pages) cs.push(await blobToCanvas(p.processed || p.original));
-          download(canvasesToPdf(cs), safeFileName(project.name) + ' - scan.pdf');
+          const f = new File([canvasesToPdf(cs)], safeFileName(project.name) + ' - scan.pdf', { type: 'application/pdf' });
+          b.done();
+          offerFile(f, { title: 'PDF scan' });
         } finally { b.done(); }
-      } }, 'Tải PDF scan'),
+      } }, 'PDF scan'),
       h('button', { class: 'btn primary', onclick: () => (location.hash = `#/p/${project.id}/exam`) }, 'Tiếp: chọn đề ›')
     ) : null
   );
@@ -229,15 +231,15 @@ function batchList(project) {
 
 async function apiMode(project, pages, settings, body) {
   const cfg = aiConfig(settings);
-  const listBox = h('div', {}, batchList(project));
-  const log = h('div', { class: 'log' });
+  const listBox = h('div', { id: 'batch-box' }, batchList(project));
+  const log = h('div', { class: 'log', id: 'grade-log' });
   const history = (logs[project.id] ||= []);
   for (const m of history) log.append(h('div', {}, m));
   const addLog = (m) => {
     const line = `${new Date().toLocaleTimeString('vi-VN')}  ${m}`;
     history.unshift(line);
     if (history.length > 200) history.pop();
-    log.prepend(h('div', {}, line));
+    document.getElementById('grade-log')?.prepend(h('div', {}, line));
   };
   const isRunning = running?.projectId === project.id;
   const doneCount = project.batches.filter((b) => b.status === 'done').length;
@@ -252,11 +254,13 @@ async function apiMode(project, pages, settings, body) {
     for (const b of project.batches) if (b.status === 'error') b.status = 'pending';
     const controller = new AbortController();
     running = { projectId: project.id, controller };
+    await put('projects', project);
+    renderProject(project.id, 'grade');
     const save = async (batches) => {
       project.batches = batches;
       project.updatedAt = Date.now();
       await put('projects', project);
-      if (document.body.contains(listBox)) listBox.replaceChildren(batchList(project));
+      document.getElementById('batch-box')?.replaceChildren(batchList(project));
     };
     try {
       let exam = await projectExam(project);
@@ -338,8 +342,8 @@ async function manualMode(project, pages, settings, body) {
           const bz = busy('Đang tạo PDF...');
           try {
             const f = await makePdf(b);
-            const ok = await shareFiles([f]).catch(() => false);
-            if (!ok) download(f, f.name);
+            bz.done();
+            offerFile(f, { title: `PDF lô ${b.index + 1}`, hint: 'Chia sẻ sang app AI (ChatGPT, Gemini, Claude...), rồi quay lại bấm "Chép prompt".' });
           } finally { bz.done(); }
         } }, '① Gửi PDF'),
         h('button', { class: 'btn', onclick: async () => { await copyText(promptText); toast('Đã chép prompt — dán vào ô chat cùng file PDF'); } }, '② Chép prompt'),

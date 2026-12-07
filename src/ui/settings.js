@@ -60,7 +60,7 @@ export async function renderSettings() {
     );
     if (info.needsBaseUrl) {
       providerBox.append(field('Địa chỉ API', h('input', { value: s.baseUrl, oninput: (e) => (s.baseUrl = e.target.value.trim()) }),
-        'Dùng được cho mọi dịch vụ tương thích OpenAI (OpenRouter, DeepSeek, Qwen, Ollama...).'));
+        'Dịch vụ tương thích OpenAI có model đọc ảnh và cho gọi từ trình duyệt (vd OpenRouter). Bị chặn thì dùng "Gửi thủ công".'));
     }
     if (p === 'claude') {
       providerBox.append(field('Mức suy nghĩ', h('select', { onchange: (e) => (s.effort = e.target.value) },

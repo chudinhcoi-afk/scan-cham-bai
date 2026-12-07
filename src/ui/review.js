@@ -6,7 +6,7 @@ import { blobToCanvas, scaleCanvas } from '../scan/image.js';
 import { mergeBatches, totals, fmt } from '../grading/parse.js';
 import { VERDICTS } from '../grading/prompt.js';
 import { renderGradedPage, renderSummaryPages } from '../render/annotate.js';
-import { canvasesToPdf, download, shareFiles, safeFileName } from '../render/pdf.js';
+import { canvasesToPdf, download, offerFile, safeFileName } from '../render/pdf.js';
 import { loadSettings } from './settings.js';
 
 const FILTERS = {
@@ -197,7 +197,7 @@ export async function renderReview(project, body) {
     const b = project.batches.find((x) => x.pageIds.includes(pg.id)) || project.batches[0];
     const it = {
       id: 'm' + Date.now().toString(36), q: q.trim(), page: cur + 1, pageId: pg.id, box: null, errorBox: null,
-      verdict: 'sai', points: 0, max: 0, studentAnswer: '', correctAnswer: '', comment: '', needsReview: false, continues: false, batch: b.index, edited: true,
+      verdict: 'sai', points: 0, max: 0, studentAnswer: '', correctAnswer: '', comment: '', needsReview: false, continues: false, batch: b.id ?? b.index, edited: true,
     };
     b.items.push(it);
     if (b.status !== 'done') b.status = 'done';
@@ -234,12 +234,12 @@ export async function renderReview(project, body) {
     return new File([blob], safeFileName(project.name) + ' - da cham.pdf', { type: 'application/pdf' });
   };
 
-  const exportPdf = async (share) => {
+  const exportPdf = async () => {
     const b = busy('Đang tạo file đã chấm...');
     try {
       const f = await buildPdf(b);
-      if (share && (await shareFiles([f]).catch(() => false))) return;
-      download(f, f.name);
+      b.done();
+      offerFile(f, { title: 'PDF đã chấm' });
     } catch (e) {
       toast('Lỗi xuất file: ' + e.message, 'error');
     } finally { b.done(); }
@@ -259,8 +259,7 @@ export async function renderReview(project, body) {
   append(body, 
     scoreBox,
     h('div', { class: 'row wrap' },
-      h('button', { class: 'btn primary', onclick: () => exportPdf(true) }, '📤 Gửi PDF đã chấm'),
-      h('button', { class: 'btn', onclick: () => exportPdf(false) }, '⬇ Tải PDF'),
+      h('button', { class: 'btn primary', onclick: exportPdf }, '📄 Xuất PDF đã chấm'),
       h('button', { class: 'btn', onclick: exportCsv }, 'Bảng điểm CSV')
     ),
     h('p', { class: 'muted small' }, 'AI có thể đọc nhầm chữ viết tay: hãy lướt các câu "Cần xem lại" trước khi gửi. Chạm vào dấu trên trang để tới câu đó.'),

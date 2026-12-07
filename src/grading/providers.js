@@ -42,8 +42,8 @@ export class ProviderError extends Error {
 export async function callAI(cfg, { system, parts, json = true, maxTokens = 32000, signal }) {
   switch (cfg.provider) {
     case 'claude': return callClaude(cfg, { system, parts, json, maxTokens, signal });
-    case 'openai': return callOpenAI(cfg, { system, parts, json, maxTokens, signal });
-    case 'gemini': return callGemini(cfg, { system, parts, json, maxTokens, signal });
+    case 'openai': return callOpenAI(cfg, { system, parts, json, signal });
+    case 'gemini': return callGemini(cfg, { system, parts, json, signal });
     case 'mock': return callMock({ parts, json, signal });
     default: throw new ProviderError('Chưa chọn AI trong Cài đặt');
   }
@@ -114,7 +114,9 @@ function mapAnthropicError(e) {
 }
 
 // ---------------- OpenAI và các dịch vụ tương thích ----------------
-async function callOpenAI(cfg, { system, parts, json, maxTokens, signal }) {
+// Không đặt giới hạn token đầu ra: mỗi model có trần riêng, đặt quá trần là lỗi 400 ở mọi lô.
+// Bị cắt vì quá dài thì bộ điều phối tự tách lô nhỏ hơn.
+async function callOpenAI(cfg, { system, parts, json, signal }) {
   requireKey(cfg);
   if (!cfg.model) throw new ProviderError('Chưa nhập tên model (vd model có đọc ảnh của nhà cung cấp)');
   const url = (cfg.baseUrl || PROVIDERS.openai.defaultBaseUrl).replace(/\/+$/, '') + '/chat/completions';
@@ -126,10 +128,18 @@ async function callOpenAI(cfg, { system, parts, json, maxTokens, signal }) {
   const body = {
     model: cfg.model,
     messages: [{ role: 'system', content: system }, { role: 'user', content }],
-    max_completion_tokens: maxTokens,
   };
   if (json) body.response_format = { type: 'json_object' };
-  const data = await postJson(url, body, { Authorization: `Bearer ${cfg.apiKey}` }, signal);
+  let data;
+  try {
+    data = await postJson(url, body, { Authorization: `Bearer ${cfg.apiKey}` }, signal);
+  } catch (e) {
+    // Một số dịch vụ không nhận response_format: gửi lại, chỉ dựa vào lời dặn trong prompt
+    if (json && e.status === 400) {
+      delete body.response_format;
+      data = await postJson(url, body, { Authorization: `Bearer ${cfg.apiKey}` }, signal);
+    } else throw e;
+  }
   const choice = data.choices?.[0];
   const text = typeof choice?.message?.content === 'string'
     ? choice.message.content
@@ -138,7 +148,7 @@ async function callOpenAI(cfg, { system, parts, json, maxTokens, signal }) {
 }
 
 // ---------------- Gemini ----------------
-async function callGemini(cfg, { system, parts, json, maxTokens, signal }) {
+async function callGemini(cfg, { system, parts, json, signal }) {
   requireKey(cfg);
   if (!cfg.model) throw new ProviderError('Chưa nhập tên model Gemini');
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent`;
@@ -150,9 +160,17 @@ async function callGemini(cfg, { system, parts, json, maxTokens, signal }) {
         p.type === 'text' ? { text: p.text } : { inline_data: { mime_type: p.mime || 'image/jpeg', data: p.base64 } }
       ),
     }],
-    generationConfig: { maxOutputTokens: maxTokens, ...(json ? { responseMimeType: 'application/json' } : {}) },
+    generationConfig: json ? { responseMimeType: 'application/json' } : {},
   };
-  const data = await postJson(url, body, { 'x-goog-api-key': cfg.apiKey }, signal);
+  let data;
+  try {
+    data = await postJson(url, body, { 'x-goog-api-key': cfg.apiKey }, signal);
+  } catch (e) {
+    if (json && e.status === 400) {
+      body.generationConfig = {};
+      data = await postJson(url, body, { 'x-goog-api-key': cfg.apiKey }, signal);
+    } else throw e;
+  }
   const cand = data.candidates?.[0];
   if (!cand) throw new ProviderError('Gemini không trả kết quả: ' + (data.promptFeedback?.blockReason || 'không rõ lý do'));
   const text = (cand.content?.parts || []).map((p) => p.text || '').join('');
@@ -193,6 +211,10 @@ async function callMock({ parts, json, signal }) {
   if (!json) return { text: 'Câu 1. (Đề giả lập)\nCâu 2. (Đề giả lập)' };
   const m = intro.match(/Trang (\d+)(?:–(\d+))?/);
   const p0 = m ? +m[1] : 1, p1 = m?.[2] ? +m[2] : p0;
+  // Chỉ để kiểm thử: localStorage.mockTruncate = '1' -> lô nhiều trang giả vờ bị cắt câu trả lời
+  if (p1 > p0 && globalThis.localStorage?.getItem('mockTruncate') === '1') {
+    return { text: '{"items":[{"q":"1","page":' + p0 + ',"box":[100,80,200,900],"verdict":"dung","points":0.5,"max_points":0.5', truncated: true };
+  }
   const items = [];
   let q = (p0 - 1) * 4 + 1;
   const verdicts = ['dung', 'dung', 'sai', 'mot_phan', 'dung', 'khong_doc_duoc'];
