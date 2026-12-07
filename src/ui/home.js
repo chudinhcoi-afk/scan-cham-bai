@@ -47,7 +47,7 @@ export async function renderHome() {
   };
 
   mount(h('div', { class: 'page' },
-    header('Scan & Chấm bài', { actions: [h('button', { class: 'icon-btn', 'aria-label': 'Cài đặt', onclick: () => (location.hash = '#/settings') }, '⚙')] }),
+    header('Chấm bài', { actions: [h('button', { class: 'icon-btn', 'aria-label': 'Cài đặt', onclick: () => (location.hash = '#/settings') }, '⚙')] }),
     h('main', { class: 'content' },
       settings.provider === 'mock' ? h('div', { class: 'banner' }, 'Đang ở chế độ chạy thử (kết quả giả lập). Vào ', h('a', { href: '#/settings' }, 'Cài đặt'), ' để chọn AI chấm thật, hoặc dùng "Gửi thủ công" khi chấm.') : null,
       h('div', { class: 'hero-actions' },
