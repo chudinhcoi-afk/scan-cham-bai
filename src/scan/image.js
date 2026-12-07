@@ -1,3 +1,5 @@
+import { findDocument, pageAspect } from './detect.js';
+
 // Xử lý ảnh scan: đọc ảnh (đúng chiều EXIF), thu nhỏ, tìm mép giấy,
 // nắn phối cảnh 4 góc, lọc ảnh cho rõ chữ.
 
@@ -86,88 +88,29 @@ export function scaleCanvas(src, maxSide) {
   return c;
 }
 
-// ---------- Tìm mép tờ giấy (heuristic nhẹ, không cần OpenCV) ----------
+// ---------- Tìm mép tờ giấy ----------
 // Trả về 4 góc chuẩn hoá [0..1] theo thứ tự: trên-trái, trên-phải, dưới-phải, dưới-trái.
+// Không thấy tờ giấy thì trả về nguyên khung ảnh.
+export const DETECT_SIDE = 400;
 export function detectPaper(canvas) {
-  const S = 320;
-  const small = scaleCanvas(canvas, S);
-  const w = small.width, h = small.height;
-  const data = small.getContext('2d').getImageData(0, 0, w, h).data;
-  const gray = new Uint8Array(w * h);
-  const hist = new Uint32Array(256);
-  for (let i = 0; i < w * h; i++) {
-    const v = (data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114) | 0;
-    gray[i] = v;
-    hist[v]++;
-  }
-  const t = otsu(hist, w * h);
-  // Vùng sáng liên thông lớn nhất = tờ giấy
-  const label = new Int32Array(w * h).fill(-1);
-  let best = { size: 0, id: -1 };
-  const stack = new Int32Array(w * h);
-  let id = 0;
-  for (let s = 0; s < w * h; s++) {
-    if (label[s] !== -1 || gray[s] <= t) continue;
-    let top = 0, size = 0;
-    stack[top++] = s;
-    label[s] = id;
-    while (top) {
-      const p = stack[--top];
-      size++;
-      const x = p % w, y = (p / w) | 0;
-      const nb = [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1];
-      for (const q of nb) {
-        if (q >= 0 && label[q] === -1 && gray[q] > t) {
-          label[q] = id;
-          stack[top++] = q;
-        }
-      }
-    }
-    if (size > best.size) best = { size, id };
-    id++;
-  }
-  const full = [[0, 0], [1, 0], [1, 1], [0, 1]];
-  if (best.size < w * h * 0.2 || best.size > w * h * 0.97) return full;
-  let tl, tr, br, bl;
-  let mTL = Infinity, mTR = -Infinity, mBR = -Infinity, mBL = Infinity;
-  for (let p = 0; p < w * h; p++) {
-    if (label[p] !== best.id) continue;
-    const x = p % w, y = (p / w) | 0;
-    if (x + y < mTL) { mTL = x + y; tl = [x, y]; }
-    if (x - y > mTR) { mTR = x - y; tr = [x, y]; }
-    if (x + y > mBR) { mBR = x + y; br = [x, y]; }
-    if (x - y < mBL) { mBL = x - y; bl = [x, y]; }
-  }
-  const quad = [tl, tr, br, bl].map(([x, y]) => [x / (w - 1), y / (h - 1)]);
-  // Tứ giác quá méo -> không tin, dùng nguyên ảnh
-  if (quadArea(quad) < 0.2) return full;
-  return quad;
+  const res = detectPaperQuad(canvas);
+  return res ? res.quad : [[0, 0], [1, 0], [1, 1], [0, 1]];
 }
 
-function otsu(hist, total) {
-  let sum = 0;
-  for (let i = 0; i < 256; i++) sum += i * hist[i];
-  let sumB = 0, wB = 0, max = 0, th = 128;
-  for (let i = 0; i < 256; i++) {
-    wB += hist[i];
-    if (!wB) continue;
-    const wF = total - wB;
-    if (!wF) break;
-    sumB += i * hist[i];
-    const mB = sumB / wB, mF = (sum - sumB) / wF;
-    const between = wB * wF * (mB - mF) ** 2;
-    if (between > max) { max = between; th = i; }
-  }
-  return th;
-}
-
-function quadArea(q) {
-  let a = 0;
-  for (let i = 0; i < 4; i++) {
-    const [x1, y1] = q[i], [x2, y2] = q[(i + 1) % 4];
-    a += x1 * y2 - x2 * y1;
-  }
-  return Math.abs(a) / 2;
+// Như trên nhưng trả cả điểm tin cậy, hoặc null (dùng cho khung xem trước trong camera)
+export function detectPaperQuad(source, side = DETECT_SIDE) {
+  const sw = source.videoWidth || source.width, sh = source.videoHeight || source.height;
+  if (!sw || !sh) return null;
+  const k = Math.min(1, side / Math.max(sw, sh));
+  const small = source instanceof HTMLCanvasElement && k < 1 ? scaleCanvas(source, side) : (() => {
+    const c = makeCanvas(sw * k, sh * k);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, 0, 0, c.width, c.height);
+    return c;
+  })();
+  const img = small.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, small.width, small.height);
+  return findDocument(img);
 }
 
 // ---------- Nắn phối cảnh ----------
@@ -216,6 +159,11 @@ export function warp(src, corners, maxSide = PAGE_SIDE) {
   if (isFull) return scaleCanvas(src, maxSide);
   let ow = Math.max(dist(P[0], P[1]), dist(P[3], P[2]));
   let oh = Math.max(dist(P[0], P[3]), dist(P[1], P[2]));
+  // Tỉ lệ thật của trang (chụp nghiêng thì cạnh xa bị ngắn lại -> trang bị bóp, méo).
+  // Gần A4 thì lấy đúng A4.
+  const ratio = pageAspect(P, W, H);
+  const side = Math.max(ow, oh * ratio);
+  ow = side; oh = side / ratio;
   const k = Math.min(1, CAPTURE_SIDE / Math.max(ow, oh));
   ow = Math.round(ow * k); oh = Math.round(oh * k);
   const Hm = homography([[0, 0], [ow - 1, 0], [ow - 1, oh - 1], [0, oh - 1]], P);

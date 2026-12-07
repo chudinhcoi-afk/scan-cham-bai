@@ -3,7 +3,7 @@
 // Máy không cho dùng camera trong trang web (chưa cấp quyền, không phải HTTPS...) thì
 // dùng máy ảnh của điện thoại, mỗi lần một tấm, sau mỗi tấm hỏi "Chụp trang tiếp?".
 import { h, toast, pickFiles } from './dom.js';
-import { canvasToBlob, makeCanvas } from '../scan/image.js';
+import { canvasToBlob, makeCanvas, detectPaperQuad } from '../scan/image.js';
 
 // Màn hình chính bấm "Scan": tạo bài mới, sang màn Trang rồi mở camera ngay
 export const cameraRequest = { id: null };
@@ -82,6 +82,14 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
   video.setAttribute('playsinline', '');
   video.srcObject = stream;
   const flash = h('div', { class: 'cam-flash' });
+  const guide = h('div', { class: 'cam-guide' });
+  // Khung xanh bám theo tờ giấy máy nhìn thấy
+  const overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  overlay.setAttribute('class', 'cam-overlay');
+  const poly = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+  overlay.append(poly);
+  let seen = null; // tứ giác đang hiện (đã làm mượt), toạ độ chuẩn hoá trên khung hình
+  let seenAt = 0;
   const counter = h('div', { class: 'cam-count' });
   const lastThumb = h('img', { class: 'cam-thumb', alt: '' });
   const status = h('div', { class: 'cam-status' });
@@ -94,8 +102,11 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
     const total = startCount + shot;
     counter.textContent = total ? `${total} trang` : 'Chưa có trang';
     const n = pending();
+    const found = seen && Date.now() - seenAt < 1200;
     status.textContent = n >= MAX_PENDING ? 'Chờ chút, đang xử lý các trang vừa chụp...'
-      : n ? `Lật trang, chụp tiếp (đang xử lý ${n} trang)` : shot ? 'Lật trang, chụp tiếp' : 'Đặt cả tờ giấy trong khung, giữ máy thẳng';
+      : !found ? 'Chưa thấy mép giấy: để cả tờ trong hình, đặt trên nền khác màu giấy'
+      : n ? `✓ Đã thấy tờ giấy — bấm chụp (đang xử lý ${n} trang)` : '✓ Đã thấy tờ giấy — bấm chụp';
+    status.classList.toggle('ok', !!found);
     doneBtn.textContent = n && closing ? 'Đang lưu...' : 'Xong';
     shutter.disabled = closing || busyShot || n >= MAX_PENDING;
   };
@@ -105,7 +116,7 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
       h('button', { class: 'cam-icon', 'aria-label': 'Đóng', onclick: () => close() }, '×'),
       h('strong', {}, title),
       torchBtn),
-    h('div', { class: 'cam-stage' }, video, h('div', { class: 'cam-guide' }), flash),
+    h('div', { class: 'cam-stage' }, video, guide, overlay, flash),
     h('div', { class: 'cam-hint' }, status),
     h('div', { class: 'cam-bottom' },
       h('div', { class: 'cam-side' }, lastThumb, counter),
@@ -114,6 +125,40 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
   document.body.append(ui);
   document.body.classList.add('no-scroll');
   await video.play().catch(() => {});
+
+  // Dò tờ giấy trên hình xem trước ~3 lần mỗi giây, vẽ khung xanh
+  let detectTimer = 0;
+  const detectLoop = () => {
+    if (closing) return;
+    const t0 = performance.now();
+    try {
+      const res = video.videoWidth ? detectPaperQuad(video, 320) : null;
+      if (res) {
+        const q = res.quad;
+        // làm mượt, đỡ rung khung
+        seen = seen && Date.now() - seenAt < 600 && q.every(([x, y], i) => Math.hypot(x - seen[i][0], y - seen[i][1]) < 0.08)
+          ? q.map(([x, y], i) => [seen[i][0] * 0.4 + x * 0.6, seen[i][1] * 0.4 + y * 0.6])
+          : q;
+        seenAt = Date.now();
+      }
+    } catch (e) { console.warn(e); }
+    drawOverlay();
+    draw();
+    // dò mất bao lâu thì nghỉ gấp đôi chừng đó (máy yếu không bị nóng, giật)
+    detectTimer = setTimeout(detectLoop, Math.max(250, (performance.now() - t0) * 2));
+  };
+  const drawOverlay = () => {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const bw = video.clientWidth, bh = video.clientHeight;
+    const found = seen && Date.now() - seenAt < 1200;
+    guide.style.display = found ? 'none' : '';
+    if (!found || !vw || !bw) { poly.setAttribute('points', ''); return; }
+    overlay.setAttribute('viewBox', `0 0 ${bw} ${bh}`);
+    const k = Math.min(bw / vw, bh / vh), ox = (bw - vw * k) / 2, oy = (bh - vh * k) / 2;
+    poly.setAttribute('points', seen.map(([x, y]) => `${ox + x * vw * k},${oy + y * vh * k}`).join(' '));
+  };
+  video.addEventListener('loadeddata', () => { clearTimeout(detectTimer); detectLoop(); }, { once: true });
+  if (video.readyState >= 2) detectLoop();
 
   // Đèn flash (Android Chrome)
   try {
@@ -169,6 +214,7 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
     closing = true;
     shutter.disabled = true;
     draw();
+    clearTimeout(detectTimer);
     track.stop();
     stream.getTracks().forEach((t) => t.stop());
     await queue;
