@@ -4,6 +4,7 @@ import { renderProject } from './ui/project.js';
 import { renderCropper } from './ui/cropper.js';
 import { renderExam } from './ui/exam.js';
 import { renderSettings } from './ui/settings.js';
+import { renderSession } from './ui/session.js';
 import { requestPersist } from './db.js';
 import { toast } from './ui/dom.js';
 
@@ -15,7 +16,9 @@ async function route() {
   try {
     if (parts[0] === 'p' && parts[2] === 'page') return await renderCropper(parts[1], parts[3]);
     if (parts[0] === 'p') return await renderProject(parts[1], parts[2] || 'pages');
-    if (parts[0] === 'e') return await renderExam(parts[1], params.get('back') || '#/');
+    if (parts[0] === 'e') return await renderExam(parts[1], params.get('back') || '#/', params.get('v'));
+    if (parts[0] === 's' && parts[2] === 'page') return await renderCropper(parts[1], parts[3], `#/s/${parts[1]}`, 'split');
+    if (parts[0] === 's') return await renderSession(parts[1], parts[2] || 'split');
     if (parts[0] === 'settings') return await renderSettings();
     return await renderHome();
   } catch (e) {

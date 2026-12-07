@@ -39,9 +39,10 @@ export class ProviderError extends Error {
   }
 }
 
-export async function callAI(cfg, { system, parts, json = true, maxTokens = 32000, signal }) {
+// schema: cấu trúc JSON bắt buộc (Claude); mặc định là kết quả chấm
+export async function callAI(cfg, { system, parts, json = true, maxTokens = 32000, signal, schema = RESULT_SCHEMA }) {
   switch (cfg.provider) {
-    case 'claude': return callClaude(cfg, { system, parts, json, maxTokens, signal });
+    case 'claude': return callClaude(cfg, { system, parts, json, maxTokens, signal, schema });
     case 'openai': return callOpenAI(cfg, { system, parts, json, signal });
     case 'gemini': return callGemini(cfg, { system, parts, json, signal });
     case 'mock': return callMock({ parts, json, signal });
@@ -54,7 +55,7 @@ function requireKey(cfg) {
 }
 
 // ---------------- Claude ----------------
-async function callClaude(cfg, { system, parts, json, maxTokens, signal }) {
+async function callClaude(cfg, { system, parts, json, maxTokens, signal, schema }) {
   requireKey(cfg);
   const client = new Anthropic({ apiKey: cfg.apiKey, dangerouslyAllowBrowser: true, maxRetries: 2 });
   const content = parts.map((p) =>
@@ -72,7 +73,7 @@ async function callClaude(cfg, { system, parts, json, maxTokens, signal }) {
     fallbacks: 'default',
   };
   const outputConfig = { effort: cfg.effort || 'high' };
-  const withFormat = json ? { ...outputConfig, format: { type: 'json_schema', schema: RESULT_SCHEMA } } : outputConfig;
+  const withFormat = json ? { ...outputConfig, format: { type: 'json_schema', schema } } : outputConfig;
 
   const run = async (output_config) => {
     const stream = client.beta.messages.stream({ ...base, output_config }, { signal });
@@ -207,7 +208,7 @@ async function callMock({ parts, json, signal }) {
     const t = setTimeout(r, 600 + Math.random() * 600);
     signal?.addEventListener('abort', () => { clearTimeout(t); j(new ProviderError('Đã dừng')); });
   });
-  const intro = parts.find((p) => p.type === 'text')?.text || '';
+  const intro = parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
   if (!json) return { text: 'Câu 1. (Đề giả lập)\nCâu 2. (Đề giả lập)' };
   const m = intro.match(/Trang (\d+)(?:–(\d+))?/);
   const p0 = m ? +m[1] : 1, p1 = m?.[2] ? +m[2] : p0;
@@ -215,25 +216,61 @@ async function callMock({ parts, json, signal }) {
   if (p1 > p0 && globalThis.localStorage?.getItem('mockTruncate') === '1') {
     return { text: '{"items":[{"q":"1","page":' + p0 + ',"box":[100,80,200,900],"verdict":"dung","points":0.5,"max_points":0.5', truncated: true };
   }
-  const items = [];
-  let q = (p0 - 1) * 4 + 1;
+  return { text: JSON.stringify(mockResponse(intro)) };
+}
+
+const hashOf = (s) => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+
+// Kết quả giả lập từ chữ của prompt (dùng cả khi thử chế độ thủ công). Bài làm "giống nhau"
+// cho mọi học sinh (chỉ phụ thuộc số câu) để thấy khác mã đề thì khác điểm.
+export function mockResponse(intro) {
+  // Đọc thông tin đầu bài (tách file cả lớp): mỗi 2 trang một học sinh
+  if (/ĐỌC THÔNG TIN ĐẦU BÀI/.test(intro)) {
+    const n = Number(intro.match(/gồm (\d+) trang/)?.[1] || 2);
+    const roster = [...intro.matchAll(/^- (.+?) \| mã đề (\S+)/gm)].map((x) => ({ name: x[1], code: x[2] }));
+    const pages = [];
+    for (let i = 1; i <= n; i++) {
+      const k = Math.floor((i - 1) / 2);
+      const r = roster[k] || { name: `Học sinh ${k + 1}`, code: '' };
+      pages.push({ page: i, student_name: r.name, sbd: '', exam_code: r.code, page_of: `${((i - 1) % 2) + 1}/2`, first_page: (i - 1) % 2 === 0 });
+    }
+    return { pages };
+  }
+  const labels = intro.match(/Danh sách câu: (.+)/)?.[1].split(',').map((x) => x.trim()).filter(Boolean) || null;
+  const students = [...intro.matchAll(/^- Trang (\d+)(?:–(\d+))?: (.+?)(?: – mã đề (\S+))?$/gm)]
+    .map((x) => ({ from: +x[1], to: x[2] ? +x[2] : +x[1], name: x[3], code: x[4] || '' }));
+  const m = intro.match(/Trang (\d+)(?:–(\d+))?/);
+  if (!students.length) students.push({ from: m ? +m[1] : 1, to: m?.[2] ? +m[2] : (m ? +m[1] : 1), name: 'Học sinh thử', code: intro.match(/MÃ ĐỀ (\S+):/)?.[1] || '' });
+  const items = [], papers = [];
   const verdicts = ['dung', 'dung', 'sai', 'mot_phan', 'dung', 'khong_doc_duoc'];
-  for (let page = p0; page <= p1; page++) {
-    for (let k = 0; k < 4; k++) {
-      const v = verdicts[(q * 7) % verdicts.length];
-      const max = 0.5;
-      const pts = v === 'dung' ? 0.5 : v === 'mot_phan' ? 0.25 : 0;
-      const y = 120 + k * 210;
+  for (const st of students) {
+    const nPages = st.to - st.from + 1;
+    const qs = labels || Array.from({ length: nPages * 4 }, (_, i) => String((st.from - 1) * 4 + i + 1));
+    const per = Math.ceil(qs.length / nPages);
+    qs.forEach((q, i) => {
+      const page = Math.min(st.to, st.from + Math.floor(i / per));
+      const k = i % per;
+      const y = 150 + (k * 800) / per;
+      const hgt = Math.min(140, 700 / per);
+      const hq = hashOf(q);
+      const kind = /^I\./.test(q) ? 'TN' : /^II\./.test(q) ? 'DS' : /^III\./.test(q) ? 'TLN' : 'TL';
+      const v = kind === 'TL' || !labels ? verdicts[hq % verdicts.length] : 'dung';
+      const sa = kind === 'TN' ? 'ABCD'[hq % 4] : kind === 'DS' ? ['a', 'b', 'c', 'd'].map((l, j) => `${l} ${(hq >> j) & 1 ? 'Đ' : 'S'}`).join(', ') : kind === 'TLN' ? ['11', '3', '1,5', '2'][hq % 4] : 'x = ' + (i + 1);
+      const wrong = v === 'sai' || v === 'mot_phan';
       items.push({
-        q: String(q), page, box: [y, 80, y + 150, 900], error_box: v === 'sai' || v === 'mot_phan' ? [y + 55, 330, y + 105, 520] : [],
+        q, section: labels ? '' : (page - st.from) % 2 === 0 ? 'Đại số' : 'Hình học', page,
+        box: [y, 90, y + hgt, 880],
+        error_box: wrong ? [y + hgt * 0.35, 330, y + hgt * 0.7, 520] : [],
+        strike_boxes: wrong ? [[y + hgt * 0.75, 120, y + hgt * 0.95, 700]] : [],
         error_text: v === 'sai' ? '2x = 4' : v === 'mot_phan' ? 'x = 3' : '',
-        fix: v === 'sai' ? `2x = ${q + 4} − ${q} ⇒ x = ${(4) / 2}` : v === 'mot_phan' ? 'Thử lại x vào phương trình rồi kết luận' : '',
-        verdict: v, points: pts, max_points: max, student_answer: 'x = ' + q, correct_answer: 'x = ' + (q + (v === 'dung' ? 0 : 1)),
+        fix: v === 'sai' ? '2x = 6 − 2 = 4 ⇒ x = 2' : v === 'mot_phan' ? 'Thử lại x vào phương trình rồi kết luận' : '',
+        verdict: v, points: v === 'dung' ? 1 : v === 'mot_phan' ? 0.5 : 0, max_points: 1,
+        student_answer: sa, correct_answer: '',
         comment: v === 'sai' ? 'Sai dấu khi chuyển vế ở dòng 2' : v === 'mot_phan' ? 'Thiếu kết luận, chưa đối chiếu điều kiện' : v === 'khong_doc_duoc' ? 'Chữ bị nhoè, không đọc được' : '',
         needs_review: v === 'khong_doc_duoc', continues: false,
       });
-      q++;
-    }
+    });
+    papers.push({ page: st.from, student_name: st.name, exam_code: st.code, score_page: st.from, score_box: [98, 150, 128, 420], summary: `Bài của ${st.name}: trình bày rõ, cần cẩn thận khi chuyển vế.` });
   }
-  return { text: JSON.stringify({ items, summary: 'Kết quả giả lập để thử ứng dụng.' }) };
+  return { items, papers, summary: 'Kết quả giả lập để thử ứng dụng.' };
 }

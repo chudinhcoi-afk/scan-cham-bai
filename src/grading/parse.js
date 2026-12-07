@@ -108,9 +108,11 @@ export function normalizeItems(raw, { validPages, batchIndex }) {
       return {
         id: `b${batchIndex}-${i}`,
         q: String(it.q ?? it.question ?? i + 1).trim(),
+        section: String(it.section ?? '').trim(),
         page,
         box: normBox(it.box),
         errorBox: normBox(it.error_box),
+        strikeBoxes: (Array.isArray(it.strike_boxes) ? it.strike_boxes : []).map(normBox).filter(Boolean).slice(0, 12),
         errorText: String(it.error_text ?? '').trim(),
         fix: String(it.fix ?? it.correction ?? '').trim(),
         verdict: normVerdict(it.verdict, points, max),
@@ -124,6 +126,26 @@ export function normalizeItems(raw, { validPages, batchIndex }) {
         batch: batchIndex,
       };
     });
+}
+
+// Thông tin từng bài làm: tên, mã đề, ô "Điểm", nhận xét chung
+export function normalizePapers(raw, { validPages } = {}) {
+  const list = Array.isArray(raw?.papers) ? raw.papers : [];
+  return list
+    .filter((p) => p && typeof p === 'object')
+    .map((p) => {
+      const page = Math.round(num(p.page, validPages?.[0] ?? 1));
+      const scorePage = Math.round(num(p.score_page, 0));
+      return {
+        page,
+        studentName: String(p.student_name ?? '').trim(),
+        examCode: String(p.exam_code ?? '').replace(/m[ãa]\s*đ[ềe]\s*:?/i, '').trim(),
+        scorePage: validPages && !validPages.includes(scorePage) ? 0 : scorePage,
+        scoreBox: normBox(p.score_box),
+        summary: String(p.summary ?? '').trim(),
+      };
+    })
+    .filter((p) => !validPages || validPages.includes(p.page));
 }
 
 // Sắp xếp số câu "tự nhiên": 2 < 10, "3a" < "3b" < "4"

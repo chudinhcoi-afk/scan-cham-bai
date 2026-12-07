@@ -5,3 +5,7 @@ dist/
 # Không bao giờ đưa bài làm thật của học sinh hay khoá API lên repo
 samples-private/
 .env*
+
+# Đề / danh sách lớp thật (có tên học sinh) không bao giờ đưa lên
+*.mbpde.json
+*.mbpde

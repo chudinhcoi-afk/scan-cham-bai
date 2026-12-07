@@ -1,15 +1,19 @@
 // Màn hình một bài: các tab Trang / Đề / Chấm. (Tab Kết quả ở review.js)
 import { h, mount, header, toast, busy, pickFiles, copyText, modal, append } from './dom.js';
-import { get, put, all, uid, pagesOf } from '../db.js';
+import { get, put, all, uid, pagesOf, projectPages } from '../db.js';
+import { projectExam, finalizeProject, loadExam, realBatches } from '../grading/finalize.js';
+import { examSubtitle } from './exam.js';
+import { examVariants } from '../exam/variants.js';
 import { blobToCanvas, detectPaper, processPage, canvasToBlob, scaleCanvas } from '../scan/image.js';
 import { pdfToImageBlobs } from '../scan/pdfimport.js';
 import { loadSettings, aiConfig } from './settings.js';
-import { planBatches, runGrading, transcribeExam, examText, preparePageImage, prepareExamImage, itemsFromResponse, MAX_EXAM_IMAGES_PER_BATCH } from '../grading/runner.js';
+import { planBatches, runGrading, transcribeExam, examText, preparePageImage, prepareExamImage, itemsFromResponse, papersFromResponse, MAX_EXAM_IMAGES_PER_BATCH } from '../grading/runner.js';
 import { manualPrompt, findMissingPages } from '../grading/prompt.js';
 import { extractJson } from '../grading/parse.js';
 import { canvasesToPdf, download, offerFile, safeFileName } from '../render/pdf.js';
 import { PROVIDERS } from '../grading/providers.js';
 import { renderReview } from './review.js';
+import { lock } from '../grading/lock.js';
 
 const TABS = [
   ['pages', '1. Trang'],
@@ -18,7 +22,6 @@ const TABS = [
   ['review', '4. Kết quả'],
 ];
 
-let running = null; // { projectId, controller }
 const logs = {}; // nhật ký chấm theo bài, giữ khi vẽ lại màn hình
 
 export async function renderProject(id, tab = 'pages') {
@@ -30,7 +33,7 @@ export async function renderProject(id, tab = 'pages') {
   };
   const body = h('main', { class: 'content' });
   mount(h('div', { class: 'page' },
-    header(project.name, { back: '#/', actions: [h('button', { class: 'icon-btn', 'aria-label': 'Đổi tên', onclick: rename }, '✎')] }),
+    header(project.name, { back: project.sessionId ? `#/s/${project.sessionId}/results` : '#/', actions: [h('button', { class: 'icon-btn', 'aria-label': 'Đổi tên', onclick: rename }, '✎')] }),
     h('nav', { class: 'tabs' }, TABS.map(([k, label]) => h('a', { href: `#/p/${id}/${k}`, class: k === tab ? 'active' : '' }, label))),
     body
   ));
@@ -41,7 +44,8 @@ export async function renderProject(id, tab = 'pages') {
 }
 
 // ---------------- Tab Trang ----------------
-export async function addFilesToProject(project, files, onProgress) {
+// store: 'projects' (bài lẻ) hoặc 'sessions' (file cả lớp, trang thuộc kỳ kiểm tra)
+export async function addFilesToProject(project, files, onProgress, store = 'projects') {
   let pages = await pagesOf(project.id);
   let order = pages.length ? pages[pages.length - 1].order + 1 : 0;
   let added = 0;
@@ -71,11 +75,22 @@ export async function addFilesToProject(project, files, onProgress) {
   }
   project.pageCount = (await pagesOf(project.id)).length;
   project.updatedAt = Date.now();
-  await put('projects', project);
+  await put(store, project);
   return added;
 }
 
 async function pagesTab(project, body) {
+  if (project.sessionId) {
+    // Bài trong kỳ kiểm tra: trang nằm trong file cả lớp, sửa ở màn tách bài
+    const pages = await projectPages(project);
+    append(body,
+      h('p', { class: 'muted small' }, 'Bài này được tách từ file cả lớp. Muốn đổi trang, sửa ở màn ', h('a', { href: `#/s/${project.sessionId}/split` }, 'Tách bài'), '.'),
+      h('div', { class: 'thumb-grid' }, pages.map((p, i) => h('div', { class: 'thumb' },
+        h('img', { src: URL.createObjectURL(p.thumb || p.processed || p.original), alt: `Trang ${i + 1}`, onclick: () => (location.hash = `#/s/${project.sessionId}/page/${p.id}`) }),
+        h('div', { class: 'thumb-bar' }, h('span', {}, `Trang ${i + 1}`))))),
+      h('div', { class: 'sticky-actions' }, h('button', { class: 'btn primary', onclick: () => (location.hash = `#/p/${project.id}/exam`) }, 'Tiếp ›')));
+    return;
+  }
   const pages = await pagesOf(project.id);
   const add = async (opts) => {
     const files = await pickFiles(opts);
@@ -153,8 +168,9 @@ async function examTab(project, body) {
     h('p', { class: 'muted' }, 'Học sinh làm ngay trên đề thì không cần đề riêng. Đề dài (bài tập tháng hàng trăm câu) nên thêm vào Kho đề một lần, kèm đáp án nếu có, rồi chọn lại cho cả lớp.'),
     h('div', { class: 'radio-list' },
       option(null, 'Không có đề riêng', 'Đề nằm trên bài làm, AI tự đọc đề và tự giải'),
-      exams.map((e) => option(e.id, e.name, [e.pages?.length ? `${e.pages.length} trang ảnh` : '', e.text || e.transcript ? 'có chữ' : '', e.answerKey ? 'có đáp án' : ''].filter(Boolean).join(' · ')))
+      exams.map((e) => option(e.id, e.name, examSubtitle(e)))
     ),
+    variantPicker(project, exams.find((e) => e.id === project.examId)),
     h('div', { class: 'row' },
       h('button', { class: 'btn', onclick: async () => {
         const name = prompt('Tên đề:', '');
@@ -170,6 +186,20 @@ async function examTab(project, body) {
     h('label', { class: 'field' }, h('span', {}, 'Ghi chú riêng cho bài này (gửi kèm cho AI)'), note),
     h('div', { class: 'sticky-actions' }, h('button', { class: 'btn primary', onclick: () => (location.hash = `#/p/${project.id}/grade`) }, 'Tiếp: chấm bài ›'))
   );
+}
+
+// Đề nhiều mã: chọn mã đề em này làm (bắt buộc, sai mã là chấm sai cả bài)
+function variantPicker(project, exam) {
+  const vs = examVariants(exam);
+  if (!exam?.variants?.length) return null;
+  const sel = h('select', { onchange: async (e) => {
+    project.variantCode = e.target.value;
+    project.updatedAt = Date.now();
+    await put('projects', project);
+    toast(project.variantCode ? `Chấm theo mã đề ${project.variantCode}` : 'Chưa chọn mã đề');
+  } }, h('option', { value: '' }, '— chọn mã đề —'), vs.map((v) => h('option', { value: v.code, selected: String(project.variantCode || '') === String(v.code) }, `Mã đề ${v.code}`)));
+  return h('label', { class: 'field' }, h('span', {}, 'Mã đề của bài này'), sel,
+    h('small', {}, 'AI được gửi đề và đáp án của đúng mã đề này. Không chọn thì không chấm được.'));
 }
 
 // ---------------- Tab Chấm ----------------
@@ -188,20 +218,21 @@ function replan(project, pages, size) {
   project.batches = fresh;
 }
 
-async function projectExam(project) {
-  const exam = project.examId ? await get('exams', project.examId) : null;
-  if (!exam && !project.note) return null;
-  return { ...(exam || {}), note: project.note || '' };
-}
-
 async function gradeTab(project, body) {
   const settings = await loadSettings();
-  const pages = await pagesOf(project.id);
+  const pages = await projectPages(project);
   if (!pages.length) {
     append(body, h('p', { class: 'empty' }, 'Chưa có trang nào. Quay lại bước 1 để quét bài.'));
     return;
   }
+  const examObj = await loadExam(project);
+  if (examObj?.variants?.length && !project.variantCode) {
+    append(body, h('div', { class: 'banner' }, 'Đề có nhiều mã đề: chọn mã đề của bài này ở ', h('a', { href: `#/p/${project.id}/exam` }, 'bước 2'), ' trước khi chấm.'));
+    return;
+  }
   // Mặc định: có khoá API thì chấm tự động, chưa có thì gửi thủ công (ChatGPT, Gemini... bằng tài khoản sẵn có)
+  // Lô ảo "câu AI bỏ sót" do ứng dụng thêm khi áp đáp án: không phải lần gửi, tạo lại sau khi chấm
+  project.batches = realBatches(project);
   const hasKey = settings.provider !== 'mock' && !!settings.keys?.[settings.provider];
   const mode = project.mode || (hasKey ? 'api' : 'manual');
   // Thủ công: mặc định cả bài một file. Tự động: chia lô nhỏ.
@@ -226,7 +257,7 @@ async function gradeTab(project, body) {
   return manualMode(project, pages, settings, body);
 }
 
-const STATUS = { pending: 'Chờ', running: 'Đang chấm…', done: 'Xong', error: 'Lỗi' };
+export const STATUS = { pending: 'Chờ', running: 'Đang chấm…', done: 'Xong', error: 'Lỗi' };
 
 function batchList(project) {
   return h('ul', { class: 'batch-list' }, project.batches.map((b) => h('li', { class: 'batch ' + b.status },
@@ -248,19 +279,19 @@ async function apiMode(project, pages, settings, body) {
     if (history.length > 200) history.pop();
     document.getElementById('grade-log')?.prepend(h('div', {}, line));
   };
-  const isRunning = running?.projectId === project.id;
+  const isRunning = lock.running?.projectId === project.id;
   const doneCount = project.batches.filter((b) => b.status === 'done').length;
   const errCount = project.batches.filter((b) => b.status === 'error').length;
 
   const start = async (resetAll) => {
-    if (running) { toast('Đang chấm một bài khác, đợi xong đã'); return; }
+    if (lock.running) { toast('Đang chấm một bài khác, đợi xong đã'); return; }
     if (resetAll) {
       if (!confirm('Chấm lại toàn bộ? Kết quả và chỉnh sửa hiện tại sẽ bị thay.')) return;
       project.batches = planBatches(pages, settings.batchSize);
     }
     for (const b of project.batches) if (b.status === 'error') b.status = 'pending';
     const controller = new AbortController();
-    running = { projectId: project.id, controller };
+    lock.running = { projectId: project.id, controller };
     await put('projects', project);
     renderProject(project.id, 'grade');
     const save = async (batches) => {
@@ -275,7 +306,8 @@ async function apiMode(project, pages, settings, body) {
         addLog(`Đề có ${exam.pages.length} trang ảnh — chép đề thành chữ một lần để dùng cho mọi lô...`);
         const t = await transcribeExam(exam, cfg, controller.signal);
         const stored = await get('exams', project.examId);
-        stored.transcript = t;
+        const tv = stored.variants?.length ? stored.variants.find((v) => String(v.code) === String(project.variantCode)) : stored;
+        if (tv) tv.transcript = t;
         await put('exams', stored);
         exam = { ...exam, transcript: t };
         addLog('Đã chép đề (xem/sửa trong Kho đề).');
@@ -290,7 +322,9 @@ async function apiMode(project, pages, settings, body) {
       addLog('Lỗi: ' + e.message);
       toast(e.message, 'error');
     } finally {
-      running = null;
+      lock.running = null;
+      finalizeProject(project, await loadExam(project));
+      await put('projects', project);
       if (location.hash.startsWith(`#/p/${project.id}/grade`)) {
         const allDone = project.batches.every((b) => b.status === 'done');
         if (allDone) location.hash = `#/p/${project.id}/review`;
@@ -306,7 +340,7 @@ async function apiMode(project, pages, settings, body) {
     listBox,
     h('div', { class: 'sticky-actions' },
       isRunning
-        ? h('button', { class: 'btn danger', onclick: () => running?.controller.abort() }, 'Dừng')
+        ? h('button', { class: 'btn danger', onclick: () => lock.running?.controller.abort() }, 'Dừng')
         : h('button', { class: 'btn primary', disabled: !ready || (doneCount === project.batches.length), onclick: () => start(false) }, errCount ? `Chấm lại ${errCount} lô lỗi` : doneCount === 0 ? 'Bắt đầu chấm' : doneCount === project.batches.length ? 'Đã xong' : 'Chấm tiếp'),
       !isRunning && doneCount > 0 ? h('button', { class: 'btn', onclick: () => start(true) }, 'Chấm lại hết') : null,
       doneCount > 0 ? h('button', { class: 'btn', onclick: () => (location.hash = `#/p/${project.id}/review`) }, 'Xem kết quả ›') : null
@@ -317,7 +351,7 @@ async function apiMode(project, pages, settings, body) {
 
 // ---------------- Chế độ thủ công ----------------
 function afterPaste(project) {
-  const target = `#/p/${project.id}/${project.batches.every((x) => x.status === 'done') ? 'review' : 'grade'}`;
+  const target = `#/p/${project.id}/${realBatches(project).every((x) => x.status === 'done') ? 'review' : 'grade'}`;
   if (location.hash === target) renderProject(project.id, 'grade');
   else location.hash = target;
 }
@@ -387,6 +421,7 @@ async function manualMode(project, pages, settings, body) {
           const bandFracs = {};
           for (let i = 0; i < b.pageIds.length; i++) bandFracs[b.pageNums[i]] = (await preparePageImage(byId.get(b.pageIds[i]), b.pageNums[i])).bandFrac;
           const items = itemsFromResponse(raw, b, bandFracs);
+          b.papers = papersFromResponse(raw, b, bandFracs);
           const summary = String(raw.summary || '');
           const { missing, keep } = findMissingPages(items, b.pageNums, { truncated: !!raw.truncated, summary });
           b.items = keep;
@@ -412,6 +447,7 @@ async function manualMode(project, pages, settings, body) {
             project.batches.splice(project.batches.indexOf(b) + 1, 0, sup);
           }
           project.batches.forEach((x, i) => (x.index = i));
+          finalizeProject(project, await loadExam(project));
           await put('projects', project);
           toast(missing.length ? `Đã nhận ${keep.length} câu. Còn ${missing.length} trang AI chưa chấm — gửi bổ sung.` : `Đã nhận ${keep.length} câu`);
           afterPaste(project);
@@ -422,6 +458,7 @@ async function manualMode(project, pages, settings, body) {
       b.supplement && b.status !== 'done' ? h('button', { class: 'btn ghost', onclick: async () => {
         project.batches = project.batches.filter((x) => x !== b);
         project.batches.forEach((x, i) => (x.index = i));
+        finalizeProject(project, await loadExam(project));
         await put('projects', project);
         afterPaste(project);
       } }, 'Bỏ qua') : null

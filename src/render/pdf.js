@@ -1,19 +1,34 @@
 // Ghép các canvas thành một file PDF (mỗi canvas một trang, giữ đúng tỉ lệ).
 import { jsPDF } from 'jspdf';
 
+// PDF thêm từng trang một: file cả lớp hàng trăm trang không phải giữ mọi ảnh trong bộ nhớ.
+export function createPdf({ quality = 0.82 } = {}) {
+  let doc = null, count = 0;
+  return {
+    // free: xoá ảnh của canvas sau khi thêm (chỉ dùng cho canvas tạm, không phải ảnh đang lưu đệm)
+    add(c, free = false) {
+      const w = 595.28; // bề ngang A4 (pt)
+      const h = (c.height / c.width) * w;
+      const orient = h >= w ? 'portrait' : 'landscape';
+      if (!doc) doc = new jsPDF({ unit: 'pt', format: [w, h], orientation: orient, compress: true });
+      else doc.addPage([w, h], orient);
+      doc.addImage(c.toDataURL('image/jpeg', quality), 'JPEG', 0, 0, w, h, undefined, 'FAST');
+      count++;
+      if (free) c.width = c.height = 1;
+    },
+    get count() { return count; },
+    blob(title) {
+      if (!doc) throw new Error('Không có trang nào để xuất');
+      if (title) doc.setProperties({ title });
+      return doc.output('blob');
+    },
+  };
+}
+
 export function canvasesToPdf(canvases, { quality = 0.82, title } = {}) {
-  let doc;
-  for (const c of canvases) {
-    const w = 595.28; // bề ngang A4 (pt)
-    const h = (c.height / c.width) * w;
-    const orient = h >= w ? 'portrait' : 'landscape';
-    if (!doc) doc = new jsPDF({ unit: 'pt', format: [w, h], orientation: orient, compress: true });
-    else doc.addPage([w, h], orient);
-    doc.addImage(c.toDataURL('image/jpeg', quality), 'JPEG', 0, 0, w, h, undefined, 'FAST');
-  }
-  if (!doc) throw new Error('Không có trang nào để xuất');
-  if (title) doc.setProperties({ title });
-  return doc.output('blob');
+  const pdf = createPdf({ quality });
+  for (const c of canvases) pdf.add(c);
+  return pdf.blob(title);
 }
 
 export function safeFileName(s) {

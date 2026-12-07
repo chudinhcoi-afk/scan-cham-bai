@@ -3,7 +3,7 @@
 // để mất mạng / tải lại trang vẫn chấm tiếp được.
 import { callAI, ProviderError } from './providers.js';
 import { systemPrompt, batchText, TRANSCRIBE_PROMPT } from './prompt.js';
-import { extractJson, normalizeItems } from './parse.js';
+import { extractJson, normalizeItems, normalizePapers } from './parse.js';
 import { blobToCanvas, stampForAI, canvasToBase64 } from '../scan/image.js';
 import { uid } from '../db.js';
 
@@ -71,8 +71,21 @@ export function itemsFromResponse(raw, batch, bandFracs) {
     const bf = bandFracs?.[it.page] ?? 0;
     it.box = toPageBox(it.box, bf);
     it.errorBox = toPageBox(it.errorBox, bf);
+    it.strikeBoxes = (it.strikeBoxes || []).map((b) => toPageBox(b, bf));
   }
   return items;
+}
+
+// Thông tin bài làm (tên, mã đề, ô Điểm) -> gắn id trang thật, đổi toạ độ về trang gốc
+export function papersFromResponse(raw, batch, bandFracs) {
+  const papers = normalizePapers(raw, { validPages: batch.pageNums });
+  const idOf = (n) => batch.pageIds[batch.pageNums.indexOf(n)];
+  for (const p of papers) {
+    p.pageId = idOf(p.page);
+    p.scorePageId = p.scorePage ? idOf(p.scorePage) : null;
+    p.scoreBox = p.scorePageId ? toPageBox(p.scoreBox, bandFracs?.[p.scorePage] ?? 0) : null;
+  }
+  return papers;
 }
 
 export async function transcribeExam(exam, cfg, signal) {
@@ -124,7 +137,8 @@ async function gradeOne({ batch, totalBatches, pages, exam, settings, cfg, signa
   if (res.truncated && batch.pageIds.length > 1) return { items: [], summary: '', truncated: true };
   const raw = extractJson(res.text);
   const items = itemsFromResponse(raw, batch, bandFracs);
-  return { items, summary: String(raw.summary || ''), truncated: res.truncated || raw.truncated };
+  const papers = papersFromResponse(raw, batch, bandFracs);
+  return { items, papers, summary: String(raw.summary || ''), truncated: res.truncated || raw.truncated };
 }
 
 // Chạy tất cả lô chưa xong. onUpdate(batches) được gọi mỗi khi có thay đổi (để lưu + vẽ lại).
@@ -152,6 +166,7 @@ export async function runGrading({ batches, pages, exam, settings, cfg, onUpdate
             break;
           }
           batch.items = r.items;
+          batch.papers = r.papers;
           batch.summary = r.summary;
           batch.status = 'done';
           batch.error = r.truncated ? 'Câu trả lời bị cắt, có thể thiếu câu cuối trang — hãy kiểm tra.' : '';

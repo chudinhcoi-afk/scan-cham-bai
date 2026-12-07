@@ -1,12 +1,14 @@
 // Tab Kết quả: giáo viên duyệt lại (AI đọc chữ viết tay có thể nhầm), sửa điểm, lời phê,
 // đặt lại vị trí dấu, rồi xuất PDF đã chấm.
 import { h, toast, busy, append } from './dom.js';
-import { put, get, pagesOf } from '../db.js';
+import { put, projectPages } from '../db.js';
+import { finalizeProject, loadExam } from '../grading/finalize.js';
+import { paperView, pageOptions, itemsOnPage as itemsOn, projectPdfFile } from '../render/report.js';
 import { blobToCanvas, scaleCanvas } from '../scan/image.js';
 import { mergeBatches, totals, fmt } from '../grading/parse.js';
 import { VERDICTS } from '../grading/prompt.js';
-import { renderGradedPage, renderSummaryPages } from '../render/annotate.js';
-import { canvasesToPdf, download, offerFile, safeFileName } from '../render/pdf.js';
+import { renderGradedPage } from '../render/annotate.js';
+import { download, offerFile, safeFileName } from '../render/pdf.js';
 import { loadSettings } from './settings.js';
 
 const FILTERS = {
@@ -17,14 +19,16 @@ const FILTERS = {
 
 export async function renderReview(project, body) {
   const settings = await loadSettings();
-  const pages = await pagesOf(project.id);
-  const done = (project.batches || []).filter((b) => b.status === 'done');
+  const pages = await projectPages(project);
+  const exam = await loadExam(project);
+  finalizeProject(project, exam);
+  await put('projects', project);
+  const done = (project.batches || []).filter((b) => b.status === 'done' && !b.virtual);
   if (!done.length) {
     append(body, h('p', { class: 'empty' }, 'Chưa có kết quả. Sang bước 3 để chấm.'));
     return;
   }
-  const exam = project.examId ? await get('exams', project.examId) : null;
-  const pending = project.batches.length - done.length;
+  const pending = project.batches.filter((b) => !b.virtual).length - done.length;
   const pageIndex = new Map(pages.map((p, i) => [p.id, i]));
   const baseCache = new Map();
   const baseOf = async (pg) => {
@@ -49,9 +53,12 @@ export async function renderReview(project, body) {
   const scoreBox = h('div', { class: 'score-box' });
   const drawScore = () => {
     const t = totals(items, settings.scale);
-    scoreBox.replaceChildren(
+    const paper = project.paper || {};
+    scoreBox.replaceChildren(...[
+      project.warning ? h('div', { class: 'banner', style: { flexBasis: '100%' } }, '⚠ ' + project.warning) : null,
       h('div', { class: 'score-big' }, t.onScale != null ? fmt(t.onScale) : '?', h('small', {}, ` / ${settings.scale}`)),
       h('div', { class: 'score-meta' },
+        paper.studentName || project.variantCode ? h('div', {}, [paper.studentName ? `Trên bài: ${paper.studentName}` : '', project.variantCode ? `Mã đề ${project.variantCode}` : ''].filter(Boolean).join(' · ')) : null,
         h('div', {}, `${t.count} câu · ${fmt(t.points)}${t.max ? ' / ' + fmt(t.max) : ''} điểm thô`),
         h('div', {}, Object.entries(VERDICTS).map(([k, v]) => {
           const n = items.filter((it) => it.verdict === k).length;
@@ -60,8 +67,8 @@ export async function renderReview(project, body) {
         t.review ? h('div', { class: 'warn' }, `⚠ ${t.review} câu cần xem lại`) : null,
         t.unknownMax && t.unknownMax < t.count ? h('div', { class: 'warn' }, `${t.unknownMax} câu chưa có điểm tối đa — nhập để tính tổng đúng`) : null,
         pending ? h('div', { class: 'warn' }, `Còn ${pending} lô chưa chấm`) : null
-      )
-    );
+      ),
+    ].filter(Boolean));
   };
 
   // ----- trang có dấu -----
@@ -71,17 +78,14 @@ export async function renderReview(project, body) {
     const pg = pages[cur];
     if (!pg) return;
     const base = await baseOf(pg);
-    const t = totals(items, settings.scale);
-    const c = renderGradedPage(base, itemsOnPage(pg), {
-      pageNum: cur + 1, focusId, scale: settings.scale,
-      scoreBig: cur === 0 && t.onScale != null ? fmt(t.onScale) : null,
-    });
+    const view = paperView(project, pages, settings);
+    const c = renderGradedPage(base, itemsOn(view, pg), pageOptions(view, cur, { focusId }));
     const shown = scaleCanvas(c, 1400);
     pageImg.width = shown.width;
     pageImg.height = shown.height;
     pageImg.getContext('2d').drawImage(shown, 0, 0);
-    pageImg.dataset.baseW = base.width;
-    pageImg.dataset.fullW = c.width;
+    pageImg.dataset.left = c.layout.L / c.width;
+    pageImg.dataset.span = c.layout.W / c.width;
     pageNav.replaceChildren(
       h('button', { class: 'btn', disabled: cur === 0, onclick: () => { cur--; focusId = null; drawPage(); } }, '‹ Trước'),
       h('span', {}, `Trang ${cur + 1}/${pages.length}`),
@@ -91,9 +95,9 @@ export async function renderReview(project, body) {
   const placeHint = h('div', { class: 'banner', style: { display: 'none' } });
   pageImg.addEventListener('click', async (ev) => {
     const rect = pageImg.getBoundingClientRect();
-    const fx = ((ev.clientX - rect.left) / rect.width) * (pageImg.dataset.fullW / pageImg.dataset.baseW);
+    const fx = ((ev.clientX - rect.left) / rect.width - Number(pageImg.dataset.left)) / Number(pageImg.dataset.span);
     const fy = (ev.clientY - rect.top) / rect.height;
-    if (fx > 1) return; // chạm vào lề
+    if (fx > 1 || fx < 0) return; // chạm vào lề
     const X = fx * 1000, Y = fy * 1000;
     if (placing) {
       const it = placing;
@@ -196,6 +200,7 @@ export async function renderReview(project, body) {
           pageImg.scrollIntoView({ behavior: 'smooth' });
         } }, it.errorBox ? '⭕ Khoanh lại' : '⭕ Khoanh chỗ sai') : null,
         it.errorBox ? h('button', { class: 'btn small', onclick: async () => { it.errorBox = null; await changed(it, true); } }, 'Bỏ khoanh') : null,
+        it.strikeBoxes?.length ? h('button', { class: 'btn small', onclick: async () => { it.strikeBoxes = []; await changed(it, true); } }, 'Bỏ gạch') : null,
         h('button', { class: 'btn small danger', onclick: async () => {
           if (!confirm(`Xoá Câu ${it.q}?`)) return;
           for (const b of project.batches) b.items = b.items.filter((x) => x !== it);
@@ -234,33 +239,10 @@ export async function renderReview(project, body) {
   };
 
   // ----- xuất file -----
-  const buildPdf = async (b) => {
-    const t = totals(items, settings.scale);
-    const canvases = [];
-    for (let i = 0; i < pages.length; i++) {
-      b.set(`Vẽ trang ${i + 1}/${pages.length}...`);
-      const base = await blobToCanvas(pages[i].processed || pages[i].original, 2000);
-      canvases.push(renderGradedPage(base, itemsOnPage(pages[i]), {
-        pageNum: i + 1, scale: settings.scale,
-        scoreBig: i === 0 && t.onScale != null ? fmt(t.onScale) : null,
-        totalLine: i === 0 ? `${t.count} câu${t.review ? ` · ${t.review} câu GV cần xem lại` : ''}` : null,
-      }));
-    }
-    b.set('Tạo bảng điểm...');
-    const summary = project.batches.map((x) => x.summary).filter(Boolean).join(' ');
-    canvases.push(...renderSummaryPages(items, t, {
-      student: project.name, exam: exam?.name, summary,
-      date: new Date().toLocaleDateString('vi-VN'),
-    }));
-    b.set('Ghép PDF...');
-    const blob = canvasesToPdf(canvases, { title: project.name + ' - đã chấm' });
-    return new File([blob], safeFileName(project.name) + ' - da cham.pdf', { type: 'application/pdf' });
-  };
-
   const exportPdf = async () => {
     const b = busy('Đang tạo file đã chấm...');
     try {
-      const f = await buildPdf(b);
+      const f = await projectPdfFile(project, settings, { examName: exam?.name, onPage: (i, n) => b.set(`Vẽ trang ${i + 1}/${n}...`) });
       b.done();
       offerFile(f, { title: 'PDF đã chấm' });
     } catch (e) {
@@ -270,12 +252,12 @@ export async function renderReview(project, body) {
 
   const exportCsv = () => {
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const head = ['Câu', 'Trang', 'Kết quả', 'Điểm', 'Tối đa', 'HS trả lời', 'Đáp án', 'Chỗ sai', 'Cách sửa', 'Nhận xét', 'Cần xem lại'];
+    const head = ['Phần', 'Câu', 'Trang', 'Kết quả', 'Điểm', 'Tối đa', 'HS trả lời', 'Đáp án', 'Chỗ sai', 'Cách sửa', 'Nhận xét', 'Cần xem lại'];
     const lines = [head.map(esc).join(',')].concat(items.map((it) => [
-      it.q, (pageIndex.get(it.pageId) ?? 0) + 1, VERDICTS[it.verdict], it.points, it.max || '', it.studentAnswer, it.correctAnswer, it.errorText, it.fix, it.comment, it.needsReview ? 'x' : '',
+      it.section || '', it.q, (pageIndex.get(it.pageId) ?? 0) + 1, VERDICTS[it.verdict], it.points, it.max || '', it.studentAnswer, it.correctAnswer, it.errorText, it.fix, it.comment, it.needsReview ? 'x' : '',
     ].map(esc).join(',')));
     const t = totals(items, settings.scale);
-    lines.push('', [esc('Tổng'), '', '', t.points, t.max || '', '', '', '', '', esc(t.onScale != null ? `Quy về thang ${t.scale}: ${t.onScale}` : ''), ''].join(','));
+    lines.push('', [esc('Tổng'), '', '', '', t.points, t.max || '', '', '', '', '', esc(t.onScale != null ? `Quy về thang ${t.scale}: ${t.onScale}` : ''), ''].join(','));
     download(new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }), safeFileName(project.name) + ' - diem.csv');
   };
 

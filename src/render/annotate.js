@@ -85,138 +85,209 @@ export function wrapText(ctx, text, maxW) {
 
 export const pointsLabel = (it) => (it.max > 0 ? `${fmt(it.points)}/${fmt(it.max)}` : fmt(it.points));
 
-// page: canvas của trang đã xử lý. items: các mục thuộc trang này.
-// opts: { pageNum, totalLine?, scoreBig?, scale, comments: true }
+const PANEL_BG = '#fbf5f4';
+const PANEL_LINE = '#ead7d4';
+const DARK_RED = '#8e1f1a';
+
+// Gạch ngang bước làm sai (nét hơi chéo như bút giáo viên)
+export function strikeOut(ctx, box, W, H) {
+  const [y0, x0, y1, x1] = box.map((v, i) => (v / 1000) * (i % 2 === 0 ? H : W));
+  const my = (y0 + y1) / 2;
+  ctx.save();
+  ctx.strokeStyle = RED;
+  ctx.lineWidth = Math.max(2, W * 0.0024);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x0, my + (y1 - y0) * 0.12);
+  ctx.lineTo(x1, my - (y1 - y0) * 0.12);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// Ghi điểm vào ô "Điểm" trên tờ bài
+function writeScore(ctx, box, text, W, H, fs) {
+  const [y0, x0, y1] = box.map((v, i) => (v / 1000) * (i % 2 === 0 ? H : W));
+  const size = Math.max(fs * 1.4, Math.min((y1 - y0) * 0.95, fs * 2.4));
+  ctx.save();
+  ctx.fillStyle = RED;
+  ctx.font = `bold ${Math.round(size)}px system-ui, sans-serif`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(text, x0 + size * 0.15, Math.min(H - 2, (y0 + y1) / 2 + size * 0.36));
+  ctx.restore();
+}
+
+const anchorOf = (it, H) => {
+  const b = it.box || it.errorBox;
+  return b ? (b[0] / 1000) * H : null;
+};
+
+// Trang đã chấm kiểu bút đỏ của giáo viên:
+//  - lề trái: điểm từng câu (✓ khi đủ điểm)
+//  - trên bài: khoanh chỗ bắt đầu sai, gạch các bước sai, ghi điểm vào ô "Điểm"
+//  - khung phải: "ĐỀ x · TRANG i/n", điểm từng phần, nhận xét chung, thẻ từng câu ngang hàng câu đó
+// page: canvas trang đã xử lý; items: các mục thuộc trang này.
+// opts: { pageNum, totalPages, code, sections:[{name,points,max}], summary, scoreText, scoreBox, focusId }
 export function renderGradedPage(page, items, opts = {}) {
   const W = page.width, H = page.height;
-  const M = Math.round(W * 0.34);
-  const c = makeCanvas(W + M, H);
+  const L = Math.round(W * 0.085);
+  const R = Math.round(W * 0.5);
+  const c = makeCanvas(L + W + R, H);
+  c.layout = { L, W, H, R };
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, c.width, c.height);
-  ctx.drawImage(page, 0, 0);
-  ctx.strokeStyle = '#f2b8b5';
-  ctx.lineWidth = Math.max(1, W * 0.002);
-  ctx.beginPath(); ctx.moveTo(W + 2, 0); ctx.lineTo(W + 2, H); ctx.stroke();
+  ctx.drawImage(page, L, 0);
+  const fs0 = Math.max(12, Math.round(W * 0.021));
 
-  const s = Math.round(W * 0.045);
-  const fs = Math.round(W * 0.023);
-  const pad = Math.round(M * 0.06);
-  let top = pad;
-
-  // Tổng điểm ở trang đầu
-  if (opts.scoreBig != null) {
-    const r = M * 0.2;
-    const cx = W + M / 2, cy = top + r;
-    ctx.save();
-    ctx.strokeStyle = RED; ctx.fillStyle = RED;
-    ctx.lineWidth = Math.max(3, r * 0.08);
-    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = `bold ${Math.round(r * 0.75)}px system-ui, sans-serif`;
-    ctx.fillText(opts.scoreBig, cx, cy - r * 0.12);
-    ctx.font = `${Math.round(r * 0.3)}px system-ui, sans-serif`;
-    ctx.fillText(`/ ${opts.scale ?? 10}`, cx, cy + r * 0.48);
-    ctx.restore();
-    top = cy + r + pad;
-    if (opts.totalLine) {
-      ctx.font = `${fs}px system-ui, sans-serif`;
-      ctx.fillStyle = RED;
-      ctx.textAlign = 'center';
-      for (const ln of wrapText(ctx, opts.totalLine, M - pad * 2)) {
-        ctx.fillText(ln, W + M / 2, top + fs);
-        top += fs * 1.3;
-      }
-      ctx.textAlign = 'left';
-      top += pad;
-    }
-  }
-
-  // Dấu tại chỗ làm bài
-  const notes = [];
+  // ---- trên bài làm ----
+  ctx.save();
+  ctx.translate(L, 0);
   for (const it of items) {
-    const col = markColor(it.verdict);
-    let anchorY;
-    let errorAnchor = null;
-    if (!it.box && it.errorBox) errorAnchor = circleError(ctx, it.errorBox, W, H);
-    if (it.box) {
-      const [y0, x0, y1, x1] = it.box.map((v, i) => (v / 1000) * (i % 2 === 0 ? H : W));
-      const mx = Math.min(W - s * 0.7, x1 + s * 0.6);
-      const my = (y0 + y1) / 2;
-      drawMark(ctx, it.verdict, mx, my, s);
+    for (const sb of it.strikeBoxes || []) strikeOut(ctx, sb, W, H);
+    if (it.errorBox) circleError(ctx, it.errorBox, W, H);
+    if (it.box && it.verdict === 'sai' && !it.errorBox) {
+      const [y0, , y1, x1] = it.box.map((v, i) => (v / 1000) * (i % 2 === 0 ? H : W));
+      const s = Math.min(W * 0.03, (y1 - y0) * 0.8);
+      drawMark(ctx, 'sai', Math.min(W - s, x1 + s * 0.6), (y0 + y1) / 2, s);
+    }
+    if (it.box && it.verdict === 'khong_doc_duoc') {
+      const [y0, , y1, x1] = it.box.map((v, i) => (v / 1000) * (i % 2 === 0 ? H : W));
+      drawMark(ctx, 'khong_doc_duoc', Math.min(W - fs0, x1 + fs0), (y0 + y1) / 2, fs0 * 1.4);
+    }
+    if (opts.focusId === it.id && (it.box || it.errorBox)) {
+      const [y0, x0, y1, x1] = (it.box || it.errorBox).map((v, i) => (v / 1000) * (i % 2 === 0 ? H : W));
       ctx.save();
-      ctx.fillStyle = col;
-      ctx.font = `bold ${Math.round(fs * 1.1)}px system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.fillText(pointsLabel(it), mx, my + s * 0.95);
+      ctx.strokeStyle = BLUE; ctx.setLineDash([8, 6]); ctx.lineWidth = 3;
+      ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
       ctx.restore();
-      anchorY = my;
-      if (it.errorBox) errorAnchor = circleError(ctx, it.errorBox, W, H);
-      if (opts.focusId === it.id) {
-        ctx.save();
-        ctx.strokeStyle = BLUE; ctx.setLineDash([8, 6]); ctx.lineWidth = 3;
-        ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
-        ctx.restore();
+    }
+  }
+  if (opts.scoreBox && opts.scoreText) writeScore(ctx, opts.scoreBox, opts.scoreText, W, H, fs0);
+  ctx.restore();
+
+  // ---- lề trái: điểm từng câu ----
+  {
+    const f = Math.round(fs0 * 1.05);
+    let last = -Infinity;
+    const list = items.filter((it) => anchorOf(it, H) != null).sort((a, b) => anchorOf(a, H) - anchorOf(b, H));
+    for (const it of list) {
+      let y = Math.max(anchorOf(it, H) + f, last + f * 1.25);
+      last = y;
+      const full = it.max > 0 && it.points >= it.max;
+      if (full) {
+        drawMark(ctx, 'dung', L * 0.55, y - f * 0.35, f * 1.1);
+      } else {
+        ctx.fillStyle = markColor(it.verdict);
+        ctx.font = `bold ${f}px system-ui, sans-serif`;
+        ctx.textAlign = 'right';
+        ctx.fillText(fmt(it.points), L - f * 0.35, y);
+        ctx.textAlign = 'left';
       }
     }
-    // Lời sửa ở lề nối với vòng khoanh chỗ sai (nếu có), không thì nối với dấu chấm
-    if (errorAnchor) notes.push({ it, anchorY: errorAnchor.y, anchorX: errorAnchor.x, fromError: true });
-    else notes.push({ it, anchorY, anchorX: it.box ? Math.min(W - s * 0.7, (it.box[3] / 1000) * W + s * 0.6) : null });
   }
 
-  // Lời phê ở lề, xếp theo vị trí, không chồng lên nhau
-  if (opts.comments !== false) {
-    const lineH = fs * 1.3;
-    const maxW = M - pad * 2;
-    const placed = notes
-      .map((n, i) => ({ ...n, order: n.anchorY ?? -1, i }))
-      .sort((a, b) => a.order - b.order || a.i - b.i);
-    let cursor = top;
-    for (const n of placed) {
-      const it = n.it;
-      ctx.font = `bold ${fs}px system-ui, sans-serif`;
-      const head = `Câu ${it.q}: ${pointsLabel(it)}${it.needsReview ? '  (xem lại)' : ''}`;
-      ctx.font = `${fs}px system-ui, sans-serif`;
+  // ---- khung phải ----
+  const X = L + W;
+  ctx.fillStyle = PANEL_BG;
+  ctx.fillRect(X, 0, R, H);
+  ctx.strokeStyle = PANEL_LINE;
+  ctx.lineWidth = Math.max(1, W * 0.002);
+  ctx.beginPath(); ctx.moveTo(X + 1, 0); ctx.lineTo(X + 1, H); ctx.stroke();
+  const pad = Math.round(R * 0.07);
+  const maxW = R - pad * 2;
+
+  const layout = (fs) => {
+    const lineH = fs * 1.32;
+    const ops = []; // các lệnh vẽ: {t, x, y, font, color, align}
+    let y = pad;
+    const text = (t, x, yy, font, color, align = 'left') => ops.push({ t, x, y: yy, font, color, align });
+    // Dòng đầu: ĐỀ x · TRANG i/n
+    const headF = `bold ${Math.round(fs * 0.78)}px system-ui, sans-serif`;
+    const head = [opts.code ? `ĐỀ ${opts.code}` : null, opts.totalPages ? `TRANG ${opts.pageNum}/${opts.totalPages}` : opts.pageNum ? `TRANG ${opts.pageNum}` : null].filter(Boolean).join('  ·  ');
+    if (head) { y += fs * 0.9; text(head, X + pad, y, headF, '#a5534d'); y += fs * 0.5; }
+    // Phần có câu trên trang này + điểm phần (tính trên cả bài)
+    const onPage = [...new Set(items.map((it) => it.section).filter(Boolean))];
+    const secs = (opts.sections || []).filter((s) => onPage.includes(s.name));
+    if (secs.length === 1) {
+      const big = Math.round(fs * 1.55);
+      y += big * 1.1;
+      ctx.font = `bold ${big}px system-ui, sans-serif`;
+      const name = secs[0].name;
+      text(name, X + pad, y, `bold ${big}px system-ui, sans-serif`, RED);
+      text(`${fmt(secs[0].points)}/${fmt(secs[0].max)}`, X + R - pad, y, `bold ${Math.round(fs * 1.25)}px system-ui, sans-serif`, RED, 'right');
+      y += fs * 0.6;
+    } else if (secs.length > 1) {
+      for (const sct of secs) {
+        y += lineH * 1.05;
+        text(sct.name, X + pad, y, `bold ${Math.round(fs * 1.08)}px system-ui, sans-serif`, RED);
+        text(`${fmt(sct.points)}/${fmt(sct.max)}`, X + R - pad, y, `bold ${Math.round(fs * 1.08)}px system-ui, sans-serif`, RED, 'right');
+      }
+      y += fs * 0.5;
+    }
+    // Tổng điểm: trang đầu, khi tờ bài không có ô "Điểm"
+    if (opts.scoreText && opts.showTotal) {
+      const big = Math.round(fs * 1.9);
+      y += big * 1.1;
+      text('Điểm', X + pad, y, `bold ${Math.round(fs * 1.1)}px system-ui, sans-serif`, RED);
+      text(opts.scoreText, X + R - pad, y, `bold ${big}px system-ui, sans-serif`, RED, 'right');
+      y += fs * 0.5;
+    }
+    // Nhận xét chung
+    if (opts.summary) {
+      y += lineH * 1.2;
+      text('Nhận xét', X + pad, y, `bold ${fs}px system-ui, sans-serif`, RED);
+      ctx.font = `${Math.round(fs * 0.92)}px system-ui, sans-serif`;
+      for (const ln of wrapText(ctx, opts.summary, maxW).slice(0, 8)) {
+        y += lineH * 0.95;
+        text(ln, X + pad, y, `${Math.round(fs * 0.92)}px system-ui, sans-serif`, DARK_RED);
+      }
+      y += fs * 0.4;
+    }
+    const lines = [];
+    const sepY = [];
+    // Thẻ từng câu, ngang hàng với câu trên bài
+    const sorted = items.map((it, i) => ({ it, a: anchorOf(it, H), i }))
+      .sort((p, q) => (p.a ?? 1e9) - (q.a ?? 1e9) || p.i - q.i);
+    for (const { it, a } of sorted) {
       const body = [];
-      if (it.comment) body.push(...wrapText(ctx, it.comment, maxW));
-      const fixLines = it.fix && it.verdict !== 'dung' ? wrapText(ctx, 'Sửa: ' + it.fix, maxW) : [];
-      body.push(...fixLines.map((t) => ({ t, fix: true })));
-      if (it.verdict !== 'dung' && it.correctAnswer && !it.fix) body.push(...wrapText(ctx, 'Đáp án: ' + it.correctAnswer, maxW));
-      const showBody = body.length > 0;
-      // Câu đúng không có lời phê thì không cần ghi ở lề (đã có dấu tại chỗ)
-      if (!showBody && it.box && it.verdict === 'dung' && !it.needsReview) continue;
-      const blockH = lineH * (1 + body.length) + pad * 0.4;
-      let y = Math.max(cursor, (n.anchorY ?? cursor) - lineH * 0.6);
-      if (y + blockH > H - pad) y = Math.max(cursor, H - pad - blockH);
-      const col = markColor(it.verdict);
-      if (n.anchorY != null) {
-        ctx.save();
-        ctx.strokeStyle = col; ctx.globalAlpha = 0.35; ctx.lineWidth = Math.max(1, W * 0.0012);
-        ctx.setLineDash([6, 5]);
-        ctx.beginPath(); ctx.moveTo(n.anchorX + (n.fromError ? 0 : s * 0.5), n.anchorY); ctx.lineTo(W + pad * 0.6, y + lineH * 0.6); ctx.stroke();
-        ctx.restore();
+      ctx.font = `${Math.round(fs * 0.92)}px system-ui, sans-serif`;
+      if (it.comment) body.push(...wrapText(ctx, it.comment, maxW).map((t) => ({ t, c: DARK_RED })));
+      if (it.fix && it.verdict !== 'dung') body.push(...wrapText(ctx, 'Sửa: ' + it.fix, maxW).map((t) => ({ t, c: BLUE, b: true })));
+      else if (it.verdict !== 'dung' && it.correctAnswer && !it.fix) body.push(...wrapText(ctx, 'Đáp án: ' + it.correctAnswer, maxW).map((t) => ({ t, c: DARK_RED })));
+      const blockH = lineH * (1 + body.length * 0.95) + fs * 0.7;
+      const top = Math.max(y + fs * 0.4, (a ?? 0) - fs * 0.2);
+      sepY.push(top);
+      let yy = top + lineH;
+      const col = it.verdict === 'khong_doc_duoc' ? ORANGE : RED;
+      text(`Câu ${it.q}${it.needsReview ? '  (xem lại)' : ''}`, X + pad, yy, `bold ${fs}px system-ui, sans-serif`, col);
+      text(pointsLabel(it), X + R - pad, yy, `bold ${fs}px system-ui, sans-serif`, col, 'right');
+      for (const ln of body) {
+        yy += lineH * 0.95;
+        text(ln.t, X + pad, yy, `${ln.b ? 'bold ' : ''}${Math.round(fs * 0.92)}px system-ui, sans-serif`, ln.c);
       }
-      ctx.fillStyle = col;
-      ctx.font = `bold ${fs}px system-ui, sans-serif`;
-      ctx.fillText(head, W + pad, y + fs);
-      ctx.font = `${fs}px system-ui, sans-serif`;
-      body.forEach((ln, k) => {
-        const isFix = typeof ln === 'object';
-        ctx.font = `${isFix ? 'bold ' : ''}${fs}px system-ui, sans-serif`;
-        ctx.fillStyle = isFix ? BLUE : col;
-        ctx.fillText(isFix ? ln.t : ln, W + pad, y + fs + lineH * (k + 1));
-      });
-      cursor = y + blockH;
+      y = top + blockH;
+      lines.push(top);
     }
-  }
+    return { ops, sepY, bottom: y };
+  };
 
-  if (opts.pageNum) {
-    ctx.fillStyle = '#9e9e9e';
-    ctx.font = `${Math.round(fs * 0.8)}px system-ui, sans-serif`;
-    ctx.textAlign = 'right';
-    ctx.fillText(`Trang ${opts.pageNum}`, W + M - pad, H - pad * 0.5);
-    ctx.textAlign = 'left';
+  const footH = fs0 * 2.2;
+  let fs = fs0, res = layout(fs);
+  for (let k = 0; k < 5 && res.bottom > H - footH; k++) { fs *= 0.86; res = layout(fs); }
+  ctx.strokeStyle = PANEL_LINE;
+  ctx.lineWidth = Math.max(1, W * 0.0015);
+  for (const sy of res.sepY) { ctx.beginPath(); ctx.moveTo(X + pad, sy); ctx.lineTo(X + R - pad, sy); ctx.stroke(); }
+  for (const o of res.ops) {
+    if (o.y > H - footH * 0.6) continue;
+    ctx.font = o.font;
+    ctx.fillStyle = o.color;
+    ctx.textAlign = o.align;
+    ctx.fillText(o.t, o.align === 'right' ? o.x : o.x, o.y);
   }
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#a08f8c';
+  ctx.font = `${Math.round(fs0 * 0.75)}px system-ui, sans-serif`;
+  ctx.fillText('Khoanh chỗ bắt đầu sai · Gạch bước làm sai', X + pad, H - fs0 * 0.9);
   return c;
 }
 
@@ -248,6 +319,7 @@ export function renderSummaryPages(items, t, meta = {}) {
         meta.student ? `Học sinh / bài: ${meta.student}` : null,
         meta.exam ? `Đề: ${meta.exam}` : null,
         `Tổng: ${fmt(t.points)}${t.max ? ' / ' + fmt(t.max) : ''} điểm${t.onScale != null ? `  →  ${fmt(t.onScale)} / ${t.scale}` : ''}`,
+        meta.sections?.length ? 'Theo phần: ' + meta.sections.map((x) => `${x.name} ${fmt(x.points)}/${fmt(x.max)}`).join('  ·  ') : null,
         `Số câu: ${t.count}  ·  ` + Object.entries(countVerdicts(items)).map(([k, n]) => `${VERDICTS[k]}: ${n}`).join('  ·  '),
         t.review ? `Có ${t.review} câu cần giáo viên xem lại.` : null,
         meta.date ? `Ngày chấm: ${meta.date}` : null,

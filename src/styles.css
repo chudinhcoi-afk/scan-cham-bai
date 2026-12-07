@@ -171,3 +171,22 @@ input.num { width: 84px; }
 
 .item textarea.fix { color: #1565c0; font-weight: 600; }
 .err-text { color: #c62828; margin-top: 4px; }
+
+/* Kỳ kiểm tra */
+.seg-card .row input { flex: 1; }
+.seg-card .row select { width: auto; max-width: 45%; }
+.warn-card { border-color: #ffd8a8; background: #fffaf3; }
+.seg-thumbs { display: flex; gap: 6px; overflow-x: auto; padding: 4px 0; }
+.seg-thumb { flex: 0 0 auto; width: 76px; text-align: center; font-size: .75rem; color: var(--muted); }
+.seg-thumb img { width: 76px; height: 104px; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; display: block; cursor: pointer; background: #fff; }
+.class-table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden; font-size: .92rem; }
+.class-table th, .class-table td { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.class-table th { background: var(--red-soft); font-size: .82rem; }
+.class-table tbody tr { cursor: pointer; }
+.class-table tr.absent td { color: var(--muted); font-style: italic; cursor: default; }
+.class-table .num-cell { font-weight: 700; color: var(--red); }
+#class-list li { cursor: pointer; }
+details.card > summary { cursor: pointer; list-style: none; }
+details.card > summary::-webkit-details-marker { display: none; }
+details.card > summary::before { content: '▸ '; color: var(--red); }
+details.card[open] > summary::before { content: '▾ '; }
