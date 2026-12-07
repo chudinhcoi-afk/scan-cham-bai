@@ -4,7 +4,7 @@
 import { callAI, ProviderError } from './providers.js';
 import { systemPrompt, batchText, TRANSCRIBE_PROMPT } from './prompt.js';
 import { extractJson, normalizeItems, normalizePapers } from './parse.js';
-import { blobToCanvas, stampForAI, canvasToBase64 } from '../scan/image.js';
+import { blobToCanvas, stampForAI, canvasToBase64, AI_SIDE } from '../scan/image.js';
 import { uid } from '../db.js';
 
 export const MAX_EXAM_IMAGES_PER_BATCH = 6;
@@ -35,7 +35,7 @@ export function examText(exam) {
 // Ảnh gửi đi: thu nhỏ + nhãn "Trang N". Ghi lại tỉ lệ dải nhãn để đổi toạ độ về trang gốc.
 const imageCache = new Map();
 export async function preparePageImage(page, num) {
-  const key = `${page.id}:${num}:${page.updatedAt || 0}`;
+  const key = `${page.id}:${num}:${page.updatedAt || 0}:${AI_SIDE.value}`;
   if (imageCache.has(key)) return imageCache.get(key);
   const c = await blobToCanvas(page.processed || page.original);
   const { canvas, offsetY } = stampForAI(c, `Trang ${num}`);

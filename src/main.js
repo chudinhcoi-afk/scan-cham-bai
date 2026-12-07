@@ -5,6 +5,7 @@ import { renderCropper } from './ui/cropper.js';
 import { renderExam } from './ui/exam.js';
 import { renderSettings } from './ui/settings.js';
 import { renderSession } from './ui/session.js';
+import { loadSettings } from './ui/settings.js';
 import { requestPersist } from './db.js';
 import { toast } from './ui/dom.js';
 
@@ -49,7 +50,8 @@ function keepFullscreen() {
 keepFullscreen();
 
 window.addEventListener('hashchange', route);
-route();
+// Đọc cài đặt trước (độ phân giải ảnh gửi AI...) rồi mới vẽ màn hình
+loadSettings().catch(() => {}).finally(route);
 requestPersist();
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {

@@ -1,7 +1,7 @@
 // Màn hình chỉnh một trang: kéo 4 góc, xoay, chọn bộ lọc.
 import { h, mount, header, toast, busy } from './dom.js';
 import { get, put, del, pagesOf } from '../db.js';
-import { blobToCanvas, rotateCanvas, detectPaper, processPage, canvasToBlob, FILTERS, scaleCanvas } from '../scan/image.js';
+import { blobToCanvas, rotateCanvas, detectPaper, processPage, canvasToBlob, FILTERS, scaleCanvas, PAGE_QUALITY } from '../scan/image.js';
 
 const FULL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
@@ -103,7 +103,7 @@ export async function renderCropper(projectId, pageId, prefix = `#/p/${projectId
     try {
       const pg = current();
       const c = await processPage(pg);
-      pg.processed = await canvasToBlob(c, 'image/jpeg', 0.88);
+      pg.processed = await canvasToBlob(c, 'image/jpeg', PAGE_QUALITY);
       pg.thumb = await canvasToBlob(scaleCanvas(c, 360), 'image/jpeg', 0.7);
       pg.updatedAt = Date.now();
       await put('pages', pg);

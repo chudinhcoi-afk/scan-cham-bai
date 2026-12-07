@@ -4,7 +4,7 @@
 // Nạp nhanh: file MathBank (.mbpde.json) có sẵn đề, đáp án, lời giải, danh sách lớp.
 import { h, mount, header, toast, busy, pickFiles } from './dom.js';
 import { get, put, uid } from '../db.js';
-import { blobToCanvas, canvasToBlob, detectPaper, processPage, scaleCanvas } from '../scan/image.js';
+import { blobToCanvas, canvasToBlob, detectPaper, processPage, CAPTURE_SIDE, ORIGINAL_QUALITY, PAGE_QUALITY } from '../scan/image.js';
 import { pdfToImageBlobs, pdfToText } from '../scan/pdfimport.js';
 import { loadSettings, aiConfig } from './settings.js';
 import { transcribeExam } from '../grading/runner.js';
@@ -154,9 +154,9 @@ function renderEditor(exam, target, save, title, back, isVariant, self) {
           }
           for (const pb of await pdfToImageBlobs(f, { onProgress: (i, n) => b.set(`PDF trang ${i}/${n}`) })) target.pages.push(pb);
         } else {
-          const c = await blobToCanvas(f);
-          const pg = { original: await canvasToBlob(c), corners: detectPaper(c), filter: 'magic', rotation: 0 };
-          target.pages.push(await canvasToBlob(scaleCanvas(await processPage(pg), 2000), 'image/jpeg', 0.88));
+          const c = await blobToCanvas(f, CAPTURE_SIDE);
+          const pg = { original: await canvasToBlob(c, 'image/jpeg', ORIGINAL_QUALITY), corners: detectPaper(c), filter: 'magic', rotation: 0 };
+          target.pages.push(await canvasToBlob(await processPage(pg), 'image/jpeg', PAGE_QUALITY));
         }
       }
       await save(`Đề có ${target.pages.length} trang`);

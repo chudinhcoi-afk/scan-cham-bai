@@ -4,7 +4,7 @@ import { get, put, all, uid, pagesOf, projectPages } from '../db.js';
 import { projectExam, finalizeProject, loadExam, realBatches } from '../grading/finalize.js';
 import { examSubtitle } from './exam.js';
 import { examVariants } from '../exam/variants.js';
-import { blobToCanvas, detectPaper, processPage, canvasToBlob, scaleCanvas } from '../scan/image.js';
+import { blobToCanvas, detectPaper, processPage, canvasToBlob, scaleCanvas, CAPTURE_SIDE, ORIGINAL_QUALITY, PAGE_QUALITY } from '../scan/image.js';
 import { pdfToImageBlobs } from '../scan/pdfimport.js';
 import { loadSettings, aiConfig } from './settings.js';
 import { planBatches, runGrading, transcribeExam, examText, preparePageImage, prepareExamImage, itemsFromResponse, papersFromResponse, MAX_EXAM_IMAGES_PER_BATCH } from '../grading/runner.js';
@@ -56,8 +56,8 @@ export async function addFilesToProject(project, files, onProgress, store = 'pro
       : [{ blob: f, fromPdf: false }];
     for (const s of sources) {
       onProgress?.(`Xử lý trang ${added + 1}...`);
-      const c = await blobToCanvas(s.blob);
-      const original = await canvasToBlob(c, 'image/jpeg', 0.9);
+      const c = await blobToCanvas(s.blob, CAPTURE_SIDE);
+      const original = s.fromPdf ? s.blob : await canvasToBlob(c, 'image/jpeg', ORIGINAL_QUALITY);
       const pg = {
         id: uid(), projectId: project.id, order: order++,
         original, rotation: 0,
@@ -66,7 +66,7 @@ export async function addFilesToProject(project, files, onProgress, store = 'pro
         createdAt: Date.now(),
       };
       const pc = await processPage(pg);
-      pg.processed = await canvasToBlob(pc, 'image/jpeg', 0.88);
+      pg.processed = await canvasToBlob(pc, 'image/jpeg', PAGE_QUALITY);
       pg.thumb = await canvasToBlob(scaleCanvas(pc, 360), 'image/jpeg', 0.7);
       pg.updatedAt = Date.now();
       await put('pages', pg);

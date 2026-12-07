@@ -1,11 +1,12 @@
 // Đọc file PDF (đề, hoặc bài đã scan bằng app khác) thành danh sách ảnh trang.
 import * as pdfjsLib from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { makeCanvas, canvasToBlob } from './image.js';
+import { makeCanvas, canvasToBlob, PAGE_SIDE } from './image.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
-export async function pdfToImageBlobs(file, { maxSide = 2000, onProgress } = {}) {
+// PDF scan sẵn (từ máy scan / app khác): vẽ trang ở cỡ A4 200 dpi như trang chụp
+export async function pdfToImageBlobs(file, { maxSide = PAGE_SIDE, onProgress } = {}) {
   const buf = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
   const out = [];

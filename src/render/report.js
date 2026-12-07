@@ -1,6 +1,6 @@
 // Gom mọi thứ cần để vẽ bài đã chấm của một học sinh, và xuất PDF (từng em / cả lớp).
 import { projectPages } from '../db.js';
-import { blobToCanvas } from '../scan/image.js';
+import { blobToCanvas, PAGE_SIDE } from '../scan/image.js';
 import { mergeBatches, totals, fmt } from '../grading/parse.js';
 import { sectionTotals } from '../exam/variants.js';
 import { renderGradedPage, renderSummaryPages } from './annotate.js';
@@ -46,7 +46,7 @@ export async function addProjectToPdf(pdf, project, settings, { withSummary = tr
   const view = paperView(project, pages, settings);
   for (let i = 0; i < pages.length; i++) {
     onPage?.(i, pages.length);
-    const base = await blobToCanvas(pages[i].processed || pages[i].original, 2000);
+    const base = await blobToCanvas(pages[i].processed || pages[i].original, PAGE_SIDE);
     pdf.add(renderGradedPage(base, itemsOnPage(view, pages[i]), pageOptions(view, i)), true);
     base.width = base.height = 1;
   }

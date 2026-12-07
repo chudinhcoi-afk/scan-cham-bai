@@ -19,6 +19,9 @@ Trang đã chấm trình bày như bút đỏ của giáo viên: điểm từng 
 ## Chấm một bài
 
 1. **Trang**: chụp từng trang (hoặc chọn ảnh / PDF có sẵn). App tự tìm mép giấy, nắn thẳng, làm trắng nền. Bấm vào trang để kéo lại 4 góc, xoay, đổi bộ lọc.
+   - Ảnh gốc giữ tới 3264px; trang được nắn ở đúng độ phân giải trong ảnh rồi thu nhỏ chất lượng cao về **A4 200 dpi (1654 × 2339)**.
+   - Bộ lọc "Làm sạch": khử bóng và ánh sáng không đều, nền **trắng tuyệt đối**, nét chữ đậm và **làm sắc**, giữ màu mực xanh/đỏ, bỏ ám màu đèn. Nền trắng tinh giúp file JPEG nhỏ: khoảng 300 KB/trang.
+   - Ảnh gửi AI mặc định 2300px (Cài đặt → "Ảnh gửi cho AI"; "Tiết kiệm" 1568px tốn ít token hơn khi chấm bằng API).
 2. **Đề**: chọn "Không có đề riêng" nếu học sinh làm trên đề; hoặc chọn đề trong **Kho đề** (dùng chung cho cả lớp). Đề nhập được bằng chữ, ảnh chụp hoặc PDF, kèm đáp án/hướng dẫn chấm nếu có.
 3. **Chấm**, hai cách:
    - **Tự động (API)**: Claude, Gemini, OpenAI và các dịch vụ tương thích OpenAI có model đọc ảnh và cho phép gọi thẳng từ trình duyệt (vd OpenRouter; dịch vụ nào chặn trình duyệt thì dùng cách thủ công). Nhập khoá trong Cài đặt.

@@ -1,7 +1,14 @@
 // Xử lý ảnh scan: đọc ảnh (đúng chiều EXIF), thu nhỏ, tìm mép giấy,
 // nắn phối cảnh 4 góc, lọc ảnh cho rõ chữ.
 
-const MAX_SIDE = 2400; // iOS giới hạn kích thước canvas, thu nhỏ trước khi xử lý
+// Ảnh gốc giữ tới 3264px (≈ 8 MP, trong giới hạn canvas của iPhone) để còn chi tiết khi nắn.
+export const CAPTURE_SIDE = 3264;
+const MAX_SIDE = 2400;
+// Trang sau khi nắn: A4 ở 200 dpi (1654 × 2339) — chữ viết tay rõ nét, file vẫn nhỏ.
+export const PAGE_SIDE = 2339;
+// Chất lượng JPEG: ảnh gốc (chỉ lưu trên máy, để chỉnh lại góc) và trang đã xử lý
+export const ORIGINAL_QUALITY = 0.88;
+export const PAGE_QUALITY = 0.82;
 
 export function makeCanvas(w, h) {
   const c = document.createElement('canvas');
@@ -60,10 +67,22 @@ export function rotateCanvas(src, quarterTurns) {
 export function scaleCanvas(src, maxSide) {
   const k = Math.min(1, maxSide / Math.max(src.width, src.height));
   if (k === 1) return src;
-  const c = makeCanvas(src.width * k, src.height * k);
+  const tw = Math.max(1, Math.round(src.width * k)), th = Math.max(1, Math.round(src.height * k));
+  // Thu nhỏ nhiều lần, mỗi lần tối đa một nửa: tránh răng cưa / mất nét chữ mảnh
+  let cur = src;
+  while (cur.width / 2 > tw * 1.05) {
+    const half = makeCanvas(cur.width / 2, cur.height / 2);
+    const hctx = half.getContext('2d');
+    hctx.imageSmoothingQuality = 'high';
+    hctx.drawImage(cur, 0, 0, half.width, half.height);
+    if (cur !== src) cur.width = cur.height = 1;
+    cur = half;
+  }
+  const c = makeCanvas(tw, th);
   const ctx = c.getContext('2d');
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(src, 0, 0, c.width, c.height);
+  ctx.drawImage(cur, 0, 0, tw, th);
+  if (cur !== src) cur.width = cur.height = 1;
   return c;
 }
 
@@ -185,7 +204,9 @@ function solve(A, b) {
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 // corners: chuẩn hoá [0..1] trên ảnh nguồn
-export function warp(src, corners, maxSide = 2000) {
+// Nắn ở đúng độ phân giải tờ giấy trong ảnh (không thu nhỏ khi lấy mẫu -> không răng cưa),
+// rồi thu nhỏ chất lượng cao về maxSide.
+export function warp(src, corners, maxSide = PAGE_SIDE) {
   const W = src.width, H = src.height;
   const P = corners.map(([x, y]) => [x * (W - 1), y * (H - 1)]);
   const isFull = corners.every(([x, y], i) => {
@@ -195,7 +216,7 @@ export function warp(src, corners, maxSide = 2000) {
   if (isFull) return scaleCanvas(src, maxSide);
   let ow = Math.max(dist(P[0], P[1]), dist(P[3], P[2]));
   let oh = Math.max(dist(P[0], P[3]), dist(P[1], P[2]));
-  const k = Math.min(1, maxSide / Math.max(ow, oh));
+  const k = Math.min(1, CAPTURE_SIDE / Math.max(ow, oh));
   ow = Math.round(ow * k); oh = Math.round(oh * k);
   const Hm = homography([[0, 0], [ow - 1, 0], [ow - 1, oh - 1], [0, oh - 1]], P);
   const sd = src.getContext('2d').getImageData(0, 0, W, H).data;
@@ -223,7 +244,7 @@ export function warp(src, corners, maxSide = 2000) {
     }
   }
   octx.putImageData(img, 0, 0);
-  return out;
+  return scaleCanvas(out, maxSide);
 }
 
 // ---------- Bộ lọc ----------
@@ -242,20 +263,9 @@ export function applyFilter(src, mode) {
   ctx.drawImage(src, 0, 0);
   const img = ctx.getImageData(0, 0, w, h);
   const d = img.data;
-  if (mode === 'gray') {
-    for (let i = 0; i < d.length; i += 4) {
-      const v = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
-      d[i] = d[i + 1] = d[i + 2] = stretch(v, 40, 225);
-    }
-  } else if (mode === 'magic') {
-    // Chia cho nền (ảnh mờ) -> giấy trắng đều, mực giữ màu (bút đỏ, xanh vẫn thấy)
-    const bg = background(src);
-    for (let i = 0; i < d.length; i += 4) {
-      for (let ch = 0; ch < 3; ch++) {
-        const v = (d[i + ch] / Math.max(bg[i + ch], 1)) * 255;
-        d[i + ch] = stretch(v, 60, 235);
-      }
-    }
+  if (mode === 'magic' || mode === 'gray') {
+    cleanDocument(d, background(src), mode === 'gray');
+    sharpen(d, w, h, 0.65);
   } else if (mode === 'bw') {
     adaptiveThreshold(d, w, h);
   }
@@ -263,9 +273,54 @@ export function applyFilter(src, mode) {
   return out;
 }
 
-function stretch(v, lo, hi) {
-  const t = ((v - lo) / (hi - lo)) * 255;
-  return t < 0 ? 0 : t > 255 ? 255 : t;
+// Làm sạch kiểu máy scan: chia cho nền (khử bóng, ánh sáng không đều) -> giấy trắng tinh,
+// mực đậm hơn, giữ màu mực (xanh, đỏ, tím) nhưng bỏ ám màu của giấy / đèn.
+// Nền trắng tuyệt đối còn giúp file JPEG nhỏ đi nhiều.
+function cleanDocument(d, bg, gray) {
+  const WP = 228, BP = 50; // điểm trắng / đen sau khi chia nền
+  const curve = new Uint8ClampedArray(256);
+  for (let v = 0; v < 256; v++) {
+    const t = Math.min(1, Math.max(0, (v - BP) / (WP - BP)));
+    curve[v] = Math.round(255 * Math.pow(t, 1.35)); // gamma > 1: nét mảnh / bút chì đậm lên
+  }
+  for (let i = 0; i < d.length; i += 4) {
+    const r = Math.min(255, (d[i] / Math.max(bg[i], 1)) * 255);
+    const g = Math.min(255, (d[i + 1] / Math.max(bg[i + 1], 1)) * 255);
+    const b = Math.min(255, (d[i + 2] / Math.max(bg[i + 2], 1)) * 255);
+    const L = r * 0.299 + g * 0.587 + b * 0.114;
+    const L2 = curve[L | 0];
+    if (L2 >= 250) { d[i] = d[i + 1] = d[i + 2] = 255; continue; }
+    const sat = Math.max(Math.abs(r - L), Math.abs(g - L), Math.abs(b - L));
+    if (gray || sat < 16) { d[i] = d[i + 1] = d[i + 2] = L2; continue; }
+    // Mực màu: giữ sắc, tăng nhẹ độ đậm màu
+    const k = 1.25 * Math.min(1, (sat - 16) / 24);
+    d[i] = L2 + (r - L) * k;
+    d[i + 1] = L2 + (g - L) * k;
+    d[i + 2] = L2 + (b - L) * k;
+  }
+}
+
+// Làm nét (unsharp mask bán kính 1px trên độ sáng): viền chữ sắc hơn, nền trắng giữ nguyên.
+function sharpen(d, w, h, amount) {
+  const L = new Float32Array(w * h);
+  for (let p = 0, i = 0; p < w * h; p++, i += 4) L[p] = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+  const tmp = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) tmp[row + x] = (L[row + Math.max(0, x - 1)] + L[row + x] * 2 + L[row + Math.min(w - 1, x + 1)]) / 4;
+  }
+  for (let y = 0; y < h; y++) {
+    const up = Math.max(0, y - 1) * w, row = y * w, dn = Math.min(h - 1, y + 1) * w;
+    for (let x = 0; x < w; x++) {
+      const p = row + x;
+      const blur = (tmp[up + x] + tmp[p] * 2 + tmp[dn + x]) / 4;
+      const delta = (L[p] - blur) * amount;
+      if (delta > -1 && delta < 1) continue;
+      const i = p * 4;
+      if (d[i] === 255 && d[i + 1] === 255 && d[i + 2] === 255 && delta > 0) continue;
+      d[i] += delta; d[i + 1] += delta; d[i + 2] += delta;
+    }
+  }
 }
 
 function background(src) {
@@ -328,7 +383,10 @@ function adaptiveThreshold(d, w, h) {
 }
 
 // Ảnh gửi cho AI: thu nhỏ + đóng dấu số trang ở góc để AI báo đúng trang.
-export function stampForAI(canvas, label, maxSide = 1568) {
+// Ảnh gửi AI: Claude đời mới / ChatGPT / Gemini đọc được ảnh tới ~2300px (A4 ≈ 3,7 MP);
+// "Tiết kiệm" 1568px tốn ít token hơn khoảng 3 lần.
+export const AI_SIDE = { value: 2300 };
+export function stampForAI(canvas, label, maxSide = AI_SIDE.value) {
   const c0 = scaleCanvas(canvas, maxSide);
   const band = Math.round(Math.max(28, c0.width * 0.035));
   const c = makeCanvas(c0.width, c0.height + band);
@@ -359,7 +417,7 @@ export function blobToBase64(blob) {
 
 // Xử lý đầy đủ một trang theo thông số đã lưu
 export async function processPage(page) {
-  let c = await blobToCanvas(page.original);
+  let c = await blobToCanvas(page.original, CAPTURE_SIDE);
   c = rotateCanvas(c, page.rotation || 0);
   c = warp(c, page.corners || [[0, 0], [1, 0], [1, 1], [0, 1]]);
   c = applyFilter(c, page.filter || 'magic');

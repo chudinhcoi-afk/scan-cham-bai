@@ -2,6 +2,7 @@ import { h, mount, header, toast, modal } from './dom.js';
 import { kvGet, kvSet } from '../db.js';
 import { PROVIDERS } from '../grading/providers.js';
 import { DEFAULT_RULES, systemPrompt } from '../grading/prompt.js';
+import { AI_SIDE } from '../scan/image.js';
 
 export const DEFAULT_SETTINGS = {
   provider: 'mock',
@@ -12,6 +13,7 @@ export const DEFAULT_SETTINGS = {
   batchSize: 3,
   manualPagesPerFile: 0,
   concurrency: 2,
+  aiImageSide: 2300,
   scale: 10,
   subject: 'Toán',
   rules: '',
@@ -21,11 +23,13 @@ export const DEFAULT_SETTINGS = {
 
 export async function loadSettings() {
   const s = await kvGet('settings', {});
-  return {
+  const out = {
     ...DEFAULT_SETTINGS, ...s,
     keys: { ...DEFAULT_SETTINGS.keys, ...(s.keys || {}) },
     models: { ...DEFAULT_SETTINGS.models, ...(s.models || {}) },
   };
+  AI_SIDE.value = Number(out.aiImageSide) || DEFAULT_SETTINGS.aiImageSide;
+  return out;
 }
 
 export function aiConfig(s) {
@@ -92,6 +96,9 @@ export async function renderSettings() {
         field('Thang điểm', num('scale', 1, 100)),
         field('Gửi thủ công: số trang mỗi file', num('manualPagesPerFile', 0, 200), '0 = cả bài một file (mặc định). Trang nào AI bỏ sót, ứng dụng sẽ nhắc gửi bổ sung.'),
         field('Chấm tự động: số trang mỗi lần gửi', num('batchSize', 1, 10), 'Bài dài (hàng trăm câu) được chia thành nhiều lần gửi. 2–4 trang là hợp lý; nếu AI bị cắt câu trả lời, ứng dụng tự tách nhỏ hơn.'),
+        field('Ảnh gửi cho AI', h('select', { onchange: (e) => (s.aiImageSide = Number(e.target.value)) },
+          [[2300, 'Nét nhất – 2300px (khuyên dùng)'], [1568, 'Tiết kiệm – 1568px']].map(([v, t]) => h('option', { value: v, selected: Number(s.aiImageSide) === v }, t))),
+          'Ảnh nét giúp AI đọc chữ viết tay chính xác hơn. Khi chấm bằng khoá API, "Nét nhất" tốn khoảng gấp 3 lần token cho mỗi trang (Claude đời mới, ChatGPT, Gemini đều đọc được cỡ này). Gửi thủ công qua ô chat thì không tốn thêm.'),
         field('Số lần gửi cùng lúc', num('concurrency', 1, 6), 'Tăng để chấm nhanh hơn; giảm nếu bị báo "quá nhanh / hết hạn mức".'),
         field('Quy tắc chấm', rules, 'Sửa tuỳ ý. Xoá trắng rồi lưu để về mặc định.'),
         field('Yêu cầu riêng của thầy/cô', extra),
