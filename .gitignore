@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.DS_Store
+*.local
+# Không bao giờ đưa bài làm thật của học sinh hay khoá API lên repo
+samples-private/
+.env*

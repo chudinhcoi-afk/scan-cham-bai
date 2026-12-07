@@ -1,0 +1,215 @@
+// Kết nối các AI. Nội dung gửi đi là danh sách phần chung:
+//   { type: 'text', text } | { type: 'image', base64, mime }
+// Mỗi nhà cung cấp chuyển sang định dạng riêng. Khoá API chỉ lưu trên máy (IndexedDB).
+import Anthropic from '@anthropic-ai/sdk';
+import { RESULT_SCHEMA } from './prompt.js';
+
+export const PROVIDERS = {
+  claude: {
+    label: 'Claude (Anthropic)',
+    defaultModel: 'claude-opus-5-5',
+    keyHint: 'sk-ant-...',
+    keyUrl: 'https://console.anthropic.com/settings/keys',
+  },
+  openai: {
+    label: 'OpenAI / tương thích OpenAI',
+    defaultModel: '',
+    keyHint: 'sk-...',
+    keyUrl: 'https://platform.openai.com/api-keys',
+    needsBaseUrl: true,
+    defaultBaseUrl: 'https://api.openai.com/v1',
+  },
+  gemini: {
+    label: 'Google Gemini',
+    defaultModel: '',
+    keyHint: 'AIza...',
+    keyUrl: 'https://aistudio.google.com/apikey',
+  },
+  mock: {
+    label: 'Chạy thử (giả lập, không gọi AI)',
+    defaultModel: 'mock',
+  },
+};
+
+export class ProviderError extends Error {
+  constructor(message, { retryable = false, status } = {}) {
+    super(message);
+    this.retryable = retryable;
+    this.status = status;
+  }
+}
+
+export async function callAI(cfg, { system, parts, json = true, maxTokens = 32000, signal }) {
+  switch (cfg.provider) {
+    case 'claude': return callClaude(cfg, { system, parts, json, maxTokens, signal });
+    case 'openai': return callOpenAI(cfg, { system, parts, json, maxTokens, signal });
+    case 'gemini': return callGemini(cfg, { system, parts, json, maxTokens, signal });
+    case 'mock': return callMock({ parts, json, signal });
+    default: throw new ProviderError('Chưa chọn AI trong Cài đặt');
+  }
+}
+
+function requireKey(cfg) {
+  if (!cfg.apiKey) throw new ProviderError('Chưa nhập khoá API trong Cài đặt');
+}
+
+// ---------------- Claude ----------------
+async function callClaude(cfg, { system, parts, json, maxTokens, signal }) {
+  requireKey(cfg);
+  const client = new Anthropic({ apiKey: cfg.apiKey, dangerouslyAllowBrowser: true, maxRetries: 2 });
+  const content = parts.map((p) =>
+    p.type === 'text'
+      ? { type: 'text', text: p.text }
+      : { type: 'image', source: { type: 'base64', media_type: p.mime || 'image/jpeg', data: p.base64 } }
+  );
+  const base = {
+    model: cfg.model || PROVIDERS.claude.defaultModel,
+    max_tokens: maxTokens,
+    system,
+    messages: [{ role: 'user', content }],
+    // Bị từ chối do bộ lọc an toàn thì máy chủ tự chạy lại trên model dự phòng
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+  };
+  const outputConfig = { effort: cfg.effort || 'high' };
+  const withFormat = json ? { ...outputConfig, format: { type: 'json_schema', schema: RESULT_SCHEMA } } : outputConfig;
+
+  const run = async (output_config) => {
+    const stream = client.beta.messages.stream({ ...base, output_config }, { signal });
+    return stream.finalMessage();
+  };
+
+  let msg;
+  try {
+    try {
+      msg = await run(withFormat);
+    } catch (e) {
+      // Model không hỗ trợ ép cấu trúc JSON -> gửi lại, chỉ dựa vào lời dặn trong prompt
+      if (json && e instanceof Anthropic.BadRequestError && /format|schema|output_config/i.test(e.message)) {
+        msg = await run(outputConfig);
+      } else throw e;
+    }
+  } catch (e) {
+    throw mapAnthropicError(e);
+  }
+  if (msg.stop_reason === 'refusal') {
+    throw new ProviderError('AI từ chối xử lý ảnh này (bộ lọc an toàn). Thử lại hoặc chấm thủ công trang này.');
+  }
+  const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  return { text, truncated: msg.stop_reason === 'max_tokens', usage: msg.usage };
+}
+
+function mapAnthropicError(e) {
+  if (e instanceof ProviderError) return e;
+  if (e instanceof Anthropic.APIUserAbortError) return new ProviderError('Đã dừng');
+  if (e instanceof Anthropic.AuthenticationError) return new ProviderError('Khoá API Claude không đúng', { status: 401 });
+  if (e instanceof Anthropic.PermissionDeniedError) return new ProviderError('Khoá API không có quyền dùng model này', { status: 403 });
+  if (e instanceof Anthropic.NotFoundError) return new ProviderError('Không tìm thấy model — kiểm tra tên model', { status: 404 });
+  if (e instanceof Anthropic.RateLimitError) return new ProviderError('Gửi quá nhanh / hết hạn mức, sẽ thử lại', { retryable: true, status: 429 });
+  if (e instanceof Anthropic.BadRequestError) return new ProviderError('Yêu cầu không hợp lệ: ' + e.message, { status: 400 });
+  if (e instanceof Anthropic.InternalServerError) return new ProviderError('Máy chủ AI lỗi, sẽ thử lại', { retryable: true, status: e.status });
+  if (e instanceof Anthropic.APIConnectionError) return new ProviderError('Mất kết nối mạng, sẽ thử lại', { retryable: true });
+  if (e instanceof Anthropic.APIError) return new ProviderError(e.message, { retryable: (e.status ?? 0) >= 500, status: e.status });
+  return new ProviderError(e?.message || String(e), { retryable: true });
+}
+
+// ---------------- OpenAI và các dịch vụ tương thích ----------------
+async function callOpenAI(cfg, { system, parts, json, maxTokens, signal }) {
+  requireKey(cfg);
+  if (!cfg.model) throw new ProviderError('Chưa nhập tên model (vd model có đọc ảnh của nhà cung cấp)');
+  const url = (cfg.baseUrl || PROVIDERS.openai.defaultBaseUrl).replace(/\/+$/, '') + '/chat/completions';
+  const content = parts.map((p) =>
+    p.type === 'text'
+      ? { type: 'text', text: p.text }
+      : { type: 'image_url', image_url: { url: `data:${p.mime || 'image/jpeg'};base64,${p.base64}`, detail: 'high' } }
+  );
+  const body = {
+    model: cfg.model,
+    messages: [{ role: 'system', content: system }, { role: 'user', content }],
+    max_completion_tokens: maxTokens,
+  };
+  if (json) body.response_format = { type: 'json_object' };
+  const data = await postJson(url, body, { Authorization: `Bearer ${cfg.apiKey}` }, signal);
+  const choice = data.choices?.[0];
+  const text = typeof choice?.message?.content === 'string'
+    ? choice.message.content
+    : (choice?.message?.content || []).map((c) => c.text || '').join('');
+  return { text, truncated: choice?.finish_reason === 'length', usage: data.usage };
+}
+
+// ---------------- Gemini ----------------
+async function callGemini(cfg, { system, parts, json, maxTokens, signal }) {
+  requireKey(cfg);
+  if (!cfg.model) throw new ProviderError('Chưa nhập tên model Gemini');
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:generateContent`;
+  const body = {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{
+      role: 'user',
+      parts: parts.map((p) =>
+        p.type === 'text' ? { text: p.text } : { inline_data: { mime_type: p.mime || 'image/jpeg', data: p.base64 } }
+      ),
+    }],
+    generationConfig: { maxOutputTokens: maxTokens, ...(json ? { responseMimeType: 'application/json' } : {}) },
+  };
+  const data = await postJson(url, body, { 'x-goog-api-key': cfg.apiKey }, signal);
+  const cand = data.candidates?.[0];
+  if (!cand) throw new ProviderError('Gemini không trả kết quả: ' + (data.promptFeedback?.blockReason || 'không rõ lý do'));
+  const text = (cand.content?.parts || []).map((p) => p.text || '').join('');
+  return { text, truncated: cand.finishReason === 'MAX_TOKENS', usage: data.usageMetadata };
+}
+
+async function postJson(url, body, headers, signal) {
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (e) {
+    if (e.name === 'AbortError') throw new ProviderError('Đã dừng');
+    throw new ProviderError('Không kết nối được tới AI (mạng hoặc trình duyệt chặn)', { retryable: true });
+  }
+  const text = await res.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = { raw: text }; }
+  if (!res.ok) {
+    const msg = data?.error?.message || data?.raw?.slice(0, 200) || res.statusText;
+    const retryable = res.status === 429 || res.status >= 500;
+    throw new ProviderError(`Lỗi ${res.status}: ${msg}`, { retryable, status: res.status });
+  }
+  return data;
+}
+
+// ---------------- Giả lập (để thử luồng làm việc không tốn tiền) ----------------
+async function callMock({ parts, json, signal }) {
+  await new Promise((r, j) => {
+    const t = setTimeout(r, 600 + Math.random() * 600);
+    signal?.addEventListener('abort', () => { clearTimeout(t); j(new ProviderError('Đã dừng')); });
+  });
+  const intro = parts.find((p) => p.type === 'text')?.text || '';
+  if (!json) return { text: 'Câu 1. (Đề giả lập)\nCâu 2. (Đề giả lập)' };
+  const m = intro.match(/Trang (\d+)(?:–(\d+))?/);
+  const p0 = m ? +m[1] : 1, p1 = m?.[2] ? +m[2] : p0;
+  const items = [];
+  let q = (p0 - 1) * 4 + 1;
+  const verdicts = ['dung', 'dung', 'sai', 'mot_phan', 'dung', 'khong_doc_duoc'];
+  for (let page = p0; page <= p1; page++) {
+    for (let k = 0; k < 4; k++) {
+      const v = verdicts[(q * 7) % verdicts.length];
+      const max = 0.5;
+      const pts = v === 'dung' ? 0.5 : v === 'mot_phan' ? 0.25 : 0;
+      const y = 120 + k * 210;
+      items.push({
+        q: String(q), page, box: [y, 80, y + 150, 900], error_box: v === 'sai' ? [y + 60, 120, y + 100, 700] : [],
+        verdict: v, points: pts, max_points: max, student_answer: 'x = ' + q, correct_answer: 'x = ' + (q + (v === 'dung' ? 0 : 1)),
+        comment: v === 'sai' ? 'Sai dấu khi chuyển vế ở dòng 2' : v === 'mot_phan' ? 'Thiếu kết luận, chưa đối chiếu điều kiện' : v === 'khong_doc_duoc' ? 'Chữ bị nhoè, không đọc được' : '',
+        needs_review: v === 'khong_doc_duoc', continues: false,
+      });
+      q++;
+    }
+  }
+  return { text: JSON.stringify({ items, summary: 'Kết quả giả lập để thử ứng dụng.' }) };
+}
