@@ -24,6 +24,27 @@ async function route() {
   }
 }
 
+// Luôn toàn màn hình. App đã thêm vào màn hình chính thì manifest lo (Android: toàn màn hình;
+// iPhone không cho web app ẩn thanh trạng thái, chỉ tràn nền lên dưới thanh đó).
+// Mở bằng trình duyệt trên điện thoại: xin toàn màn hình ở mỗi lần chạm nếu đang bị thoát
+// (trình duyệt chỉ cho phép trong một lần chạm; mở camera/bảng chia sẻ có thể làm thoát).
+function keepFullscreen() {
+  const installed = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone;
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const el = document.documentElement;
+  const request = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (installed || !touch || !request) return;
+  const enter = () => {
+    if (document.fullscreenElement || document.webkitFullscreenElement) return;
+    try {
+      const p = request.call(el, { navigationUI: 'hide' });
+      p?.catch?.(() => {});
+    } catch {}
+  };
+  document.addEventListener('pointerup', enter, { passive: true });
+}
+keepFullscreen();
+
 window.addEventListener('hashchange', route);
 route();
 requestPersist();

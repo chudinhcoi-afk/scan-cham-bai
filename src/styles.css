@@ -26,7 +26,8 @@ h2 { font-size: 1.05rem; margin: 18px 0 10px; }
 .topbar {
   position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; gap: 8px;
-  padding: calc(env(safe-area-inset-top) + 10px) 12px 10px;
+  padding: calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 12px) 10px calc(env(safe-area-inset-left) + 12px);
+  min-height: calc(env(safe-area-inset-top) + 60px);
   background: var(--red); color: #fff;
 }
 .topbar h1 { font-size: 1.1rem; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -35,7 +36,7 @@ h2 { font-size: 1.05rem; margin: 18px 0 10px; }
 .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: #fff; margin: 0 6px; }
 
 .content { padding: 14px; }
-.tabs { display: flex; background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 52px; z-index: 9; overflow-x: auto; }
+.tabs { display: flex; background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: calc(env(safe-area-inset-top) + 60px); z-index: 9; overflow-x: auto; }
 .tabs a { flex: 1; text-align: center; padding: 12px 6px; text-decoration: none; color: var(--muted); font-weight: 600; font-size: .92rem; border-bottom: 3px solid transparent; white-space: nowrap; }
 .tabs a.active { color: var(--red); border-color: var(--red); }
 
