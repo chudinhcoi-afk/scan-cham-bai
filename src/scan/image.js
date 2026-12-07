@@ -371,3 +371,51 @@ export async function processPage(page) {
   c = applyFilter(c, page.filter || 'magic');
   return c;
 }
+
+// ---------- Ảnh chụp độ phân giải cao khớp đúng hình xem trước ----------
+// Ảnh takePhoto() trên một số máy Android bị xoay so với hình xem trước, hoặc rộng hơn
+// (khung 4:3 của cảm biến, còn hình xem trước là 16:9 cắt giữa). Tìm cách xoay 0/90/180/270°
+// và cắt giữa sao cho giống khung hình xem trước nhất. Không giống (máy đổi góc nhìn) -> null.
+export function alignToFrame(photo, frame) {
+  const fa = frame.width / frame.height;
+  const T = 48;
+  const thumb = (src, crop) => {
+    const tw = fa >= 1 ? T : Math.round(T * fa), th = fa >= 1 ? Math.round(T / fa) : T;
+    const c = makeCanvas(tw, th);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, tw, th);
+    const d = ctx.getImageData(0, 0, tw, th).data;
+    const g = new Float32Array(tw * th);
+    for (let i = 0; i < g.length; i++) g[i] = d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114;
+    return g;
+  };
+  const centerCrop = (w, h) => {
+    if (w / h > fa) { const cw = h * fa; return { x: (w - cw) / 2, y: 0, w: cw, h }; }
+    const ch = w / fa; return { x: 0, y: (h - ch) / 2, w, h: ch };
+  };
+  const ncc = (a, b) => {
+    let ma = 0, mb = 0;
+    for (let i = 0; i < a.length; i++) { ma += a[i]; mb += b[i]; }
+    ma /= a.length; mb /= b.length;
+    let sab = 0, saa = 0, sbb = 0;
+    for (let i = 0; i < a.length; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+    return sab / Math.sqrt(saa * sbb || 1);
+  };
+  const ref = thumb(frame, { x: 0, y: 0, w: frame.width, h: frame.height });
+  const small = scaleCanvas(photo, 320);
+  let best = { score: -1, q: 0 };
+  for (let q = 0; q < 4; q++) {
+    const r = rotateCanvas(small, q);
+    const s = ncc(ref, thumb(r, centerCrop(r.width, r.height)));
+    if (s > best.score) best = { score: s, q };
+  }
+  if (best.score < 0.55) return null;
+  const rot = rotateCanvas(photo, best.q);
+  const cr = centerCrop(rot.width, rot.height);
+  if (cr.w === rot.width && cr.h === rot.height) return rot;
+  const out = makeCanvas(cr.w, cr.h);
+  out.getContext('2d').drawImage(rot, cr.x, cr.y, cr.w, cr.h, 0, 0, out.width, out.height);
+  if (rot !== photo) rot.width = rot.height = 1;
+  return out;
+}

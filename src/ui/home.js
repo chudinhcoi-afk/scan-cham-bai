@@ -63,13 +63,13 @@ export async function renderHome() {
   };
 
   mount(h('div', { class: 'page' },
-    header('Chấm bài', { actions: [h('button', { class: 'icon-btn', 'aria-label': 'Cài đặt', onclick: () => (location.hash = '#/settings') }, '⚙')] }),
+    header('Scan', { actions: [h('button', { class: 'icon-btn', 'aria-label': 'Cài đặt', onclick: () => (location.hash = '#/settings') }, '⚙')] }),
     h('main', { class: 'content' },
       settings.provider === 'mock' ? h('div', { class: 'banner' }, 'Đang ở chế độ chạy thử (kết quả giả lập). Vào ', h('a', { href: '#/settings' }, 'Cài đặt'), ' để chọn AI chấm thật, hoặc dùng "Gửi thủ công" khi chấm.') : null,
       h('div', { class: 'hero-actions' },
-        h('button', { class: 'btn primary big', onclick: newSession }, '📚  Chấm cả lớp'),
-        h('button', { class: 'btn big', onclick: create }, '📝  Chấm một bài'),
-        h('button', { class: 'btn big wide', onclick: scan }, '📷  Scan liên tục nhiều trang → 1 file PDF')
+        h('button', { class: 'btn primary big wide', onclick: scan }, '📷  Scan tài liệu → PDF'),
+        h('button', { class: 'btn big', onclick: newSession }, '📚  Chấm cả lớp'),
+        h('button', { class: 'btn big', onclick: create }, '📝  Chấm một bài')
       ),
       h('section', {},
         h('h2', {}, 'Kỳ kiểm tra'),
@@ -82,7 +82,7 @@ export async function renderHome() {
         })) : h('p', { class: 'muted' }, 'Nạp một file PDF scan bài cả lớp: ứng dụng tách theo từng em (tên, mã đề), chấm theo đúng mã đề, xuất PDF cả lớp và bảng điểm.')
       ),
       h('section', {},
-        h('h2', {}, 'Bài lẻ'),
+        h('h2', {}, 'Bản scan & bài lẻ'),
         projects.length ? h('ul', { class: 'list' }, projects.map(projectCard)) : h('p', { class: 'muted' }, 'Chưa có bài nào. Bấm "Chấm một bài" để chụp và chấm riêng một bài.')
       ),
       h('section', {},

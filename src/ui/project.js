@@ -4,7 +4,7 @@ import { get, put, all, uid, pagesOf, projectPages } from '../db.js';
 import { projectExam, finalizeProject, loadExam, realBatches } from '../grading/finalize.js';
 import { examSubtitle } from './exam.js';
 import { examVariants } from '../exam/variants.js';
-import { blobToCanvas, detectPaper, processPage, canvasToBlob, scaleCanvas, CAPTURE_SIDE, ORIGINAL_QUALITY, PAGE_QUALITY } from '../scan/image.js';
+import { blobToCanvas, detectPaperQuad, processPage, canvasToBlob, scaleCanvas, CAPTURE_SIDE, ORIGINAL_QUALITY, PAGE_QUALITY } from '../scan/image.js';
 import { pdfToImageBlobs } from '../scan/pdfimport.js';
 import { loadSettings, aiConfig } from './settings.js';
 import { planBatches, runGrading, transcribeExam, examText, preparePageImage, prepareExamImage, itemsFromResponse, papersFromResponse, MAX_EXAM_IMAGES_PER_BATCH } from '../grading/runner.js';
@@ -49,7 +49,8 @@ export async function renderProject(id, tab = 'pages') {
 // store: 'projects' (bài lẻ) hoặc 'sessions' (file cả lớp, trang thuộc kỳ kiểm tra)
 // seq: đối tượng giữ thứ tự/số trang suốt một lượt chụp liên tục, để mỗi lần chụp
 // không phải đọc lại mọi trang (hàng trăm trang thì rất chậm).
-export async function addFilesToProject(project, files, onProgress, store = 'projects', seq = null) {
+// hint.corners: góc tờ giấy camera đã thấy lúc chụp (dùng khi dò trên ảnh không ra)
+export async function addFilesToProject(project, files, onProgress, store = 'projects', seq = null, hint = null) {
   if (!seq || seq.next == null) {
     const pages = await pagesOf(project.id);
     seq ||= {};
@@ -70,7 +71,7 @@ export async function addFilesToProject(project, files, onProgress, store = 'pro
       const pg = {
         id: uid(), projectId: project.id, order: order++,
         original, rotation: 0,
-        corners: s.fromPdf ? [[0, 0], [1, 0], [1, 1], [0, 1]] : detectPaper(c),
+        corners: s.fromPdf ? [[0, 0], [1, 0], [1, 1], [0, 1]] : (detectPaperQuad(c)?.quad || hint?.corners || [[0, 0], [1, 0], [1, 1], [0, 1]]),
         filter: s.fromPdf ? 'color' : 'magic',
         createdAt: Date.now(),
       };
@@ -95,7 +96,7 @@ export function openCamera(project, startCount) {
   const seq = {};
   return captureMany({
     title: project.name, startCount,
-    onCapture: (f) => addFilesToProject(project, [f], null, 'projects', seq),
+    onCapture: (f, hint) => addFilesToProject(project, [f], null, 'projects', seq, hint),
     onDone: () => renderProject(project.id, 'pages'),
   });
 }

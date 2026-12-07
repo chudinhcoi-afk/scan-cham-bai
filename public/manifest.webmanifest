@@ -1,6 +1,6 @@
 {
-  "name": "Chấm bài",
-  "short_name": "Chấm bài",
+  "name": "Scan",
+  "short_name": "Scan",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",

@@ -3,12 +3,13 @@
 // Máy không cho dùng camera trong trang web (chưa cấp quyền, không phải HTTPS...) thì
 // dùng máy ảnh của điện thoại, mỗi lần một tấm, sau mỗi tấm hỏi "Chụp trang tiếp?".
 import { h, toast, pickFiles } from './dom.js';
-import { canvasToBlob, makeCanvas, detectPaperQuad } from '../scan/image.js';
+import { canvasToBlob, makeCanvas, detectPaperQuad, blobToCanvas, alignToFrame, CAPTURE_SIDE } from '../scan/image.js';
 
 // Màn hình chính bấm "Scan": tạo bài mới, sang màn Trang rồi mở camera ngay
 export const cameraRequest = { id: null };
 
-// onCapture(file) -> Promise: thêm một trang (xử lý ảnh, lưu). Gọi lần lượt theo thứ tự chụp.
+// onCapture(file, { corners }) -> Promise: thêm một trang (xử lý ảnh, lưu). Gọi lần lượt theo thứ tự chụp.
+// corners: 4 góc tờ giấy dò được lúc bấm chụp (dùng khi dò trên ảnh lưu bị hụt).
 // onDone(): sau khi đóng và mọi trang đã xử lý xong.
 export async function captureMany({ title = 'Chụp bài', startCount = 0, onCapture, onDone }) {
   const can = !!navigator.mediaDevices?.getUserMedia && window.isSecureContext;
@@ -174,16 +175,29 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
     }
   } catch {}
 
+  // Chụp đúng cái đang thấy: lấy khung hình xem trước (và khung xanh trên đó) ngay lúc bấm;
+  // máy chụp được ảnh độ phân giải cao thì xoay/cắt ảnh đó cho khớp hình xem trước rồi dùng.
   const grabFrame = async () => {
-    // Ảnh độ phân giải đầy đủ của cảm biến nếu máy hỗ trợ, không thì lấy khung hình video
-    if (imageCapture?.takePhoto) {
-      try { return await imageCapture.takePhoto(); } catch {}
-    }
     const w = video.videoWidth, hgt = video.videoHeight;
     if (w < 200 || hgt < 200) throw new Error('Camera chưa sẵn sàng, thử lại');
-    const c = makeCanvas(w, hgt);
-    c.getContext('2d').drawImage(video, 0, 0, w, hgt);
-    return canvasToBlob(c, 'image/jpeg', 0.92);
+    const frame = makeCanvas(w, hgt);
+    frame.getContext('2d').drawImage(video, 0, 0, w, hgt);
+    const found = detectPaperQuad(frame);
+    // khung xanh vừa hiện (nếu lúc này dò hụt)
+    const corners = found ? found.quad : (seen && Date.now() - seenAt < 1500 ? seen.map((p) => [...p]) : null);
+    let out = frame;
+    if (imageCapture?.takePhoto) {
+      try {
+        const photo = await blobToCanvas(await imageCapture.takePhoto(), CAPTURE_SIDE);
+        const aligned = alignToFrame(photo, frame);
+        // chỉ dùng ảnh lớn khi nét hơn khung hình xem trước
+        if (aligned && aligned.width * aligned.height > w * hgt * 1.2) out = aligned;
+      } catch (e) { console.warn('takePhoto:', e); }
+    }
+    const blob = await canvasToBlob(out, 'image/jpeg', 0.92);
+    if (out !== frame) out.width = out.height = 1;
+    frame.width = frame.height = 1;
+    return { blob, corners };
   };
 
   shutter.onclick = async () => {
@@ -193,13 +207,13 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
     flash.classList.remove('on'); void flash.offsetWidth; flash.classList.add('on');
     navigator.vibrate?.(30);
     try {
-      const blob = await grabFrame();
+      const { blob, corners } = await grabFrame();
       shot++;
       const n = startCount + shot;
       if (lastThumb.src) URL.revokeObjectURL(lastThumb.src);
       lastThumb.src = URL.createObjectURL(blob);
       const file = new File([blob], `trang-${n}.jpg`, { type: 'image/jpeg' });
-      queue = queue.then(() => onCapture(file)).then(() => { done++; draw(); }, (e) => { failed++; toast('Lỗi xử lý trang: ' + e.message, 'error'); draw(); });
+      queue = queue.then(() => onCapture(file, { corners })).then(() => { done++; draw(); }, (e) => { failed++; toast('Lỗi xử lý trang: ' + e.message, 'error'); draw(); });
       draw();
     } catch (e) {
       toast('Không chụp được: ' + e.message, 'error');

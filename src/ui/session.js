@@ -257,7 +257,7 @@ async function splitTab(session, exam, body) {
       h('button', { class: 'btn primary big', onclick: () => add({ accept: 'application/pdf,image/*', multiple: true }) }, '📄  Chọn PDF / ảnh cả lớp'),
       h('button', { class: 'btn big', onclick: () => { const seq = {}; captureMany({
         title: session.name, startCount: pages.length,
-        onCapture: (f) => addFilesToProject(session, [f], null, 'sessions', seq),
+        onCapture: (f, hint) => addFilesToProject(session, [f], null, 'sessions', seq, hint),
         onDone: async () => {
           const all2 = await sessionPages(session);
           if (!session.segments.length && all2.length) session.segments = segmentsEven(all2.length, all2.length, roster).slice(0, 1);

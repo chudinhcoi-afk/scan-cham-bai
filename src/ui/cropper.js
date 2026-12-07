@@ -1,5 +1,6 @@
 // Màn hình chỉnh một trang: kéo 4 góc, xoay, chọn bộ lọc.
 import { h, mount, header, toast, busy } from './dom.js';
+import { offerFile } from '../render/pdf.js';
 import { get, put, del, pagesOf } from '../db.js';
 import { blobToCanvas, rotateCanvas, detectPaper, processPage, canvasToBlob, FILTERS, scaleCanvas, PAGE_QUALITY } from '../scan/image.js';
 
@@ -130,6 +131,7 @@ export async function renderCropper(projectId, pageId, prefix = `#/p/${projectId
         h('button', { class: 'btn', onclick: () => rotate(1) }, 'Xoay ⟳'),
         h('button', { class: 'btn', onclick: () => { corners = detectPaper(view); drawHandles(); if (showPreview) updatePreview(); } }, 'Tự tìm mép'),
         h('button', { class: 'btn', onclick: () => { corners = FULL.map((c) => [...c]); drawHandles(); if (showPreview) updatePreview(); } }, 'Cả ảnh'),
+        h('button', { class: 'btn', onclick: () => offerFile(new File([page.original], `anh-goc-trang-${idx + 1}.jpg`, { type: 'image/jpeg' }), { title: 'Ảnh gốc (chưa nắn)' }) }, '⬇ Ảnh gốc'),
       ),
       h('label', { class: 'field inline' }, h('span', {}, 'Bộ lọc'), filterSel),
       h('div', { class: 'sticky-actions' },

@@ -1,4 +1,4 @@
-# Chấm bài
+# Scan
 
 Web app chạy trên điện thoại: **chụp bài làm → gửi cho AI chấm → nhận lại file PDF đã chấm** với dấu đúng/sai, điểm từng câu, gạch chân dòng sai và lời phê ngay trên bài làm, kèm bảng điểm chi tiết ở cuối file.
 
