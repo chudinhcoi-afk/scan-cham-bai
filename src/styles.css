@@ -190,3 +190,32 @@ details.card > summary { cursor: pointer; list-style: none; }
 details.card > summary::-webkit-details-marker { display: none; }
 details.card > summary::before { content: '▸ '; color: var(--red); }
 details.card[open] > summary::before { content: '▾ '; }
+
+/* Chụp liên tục */
+body.no-scroll { overflow: hidden; }
+.cam { position: fixed; inset: 0; z-index: 200; background: #000; color: #fff; display: flex; flex-direction: column; }
+.cam-top { display: flex; align-items: center; justify-content: space-between; padding: calc(env(safe-area-inset-top) + 6px) 10px 6px; }
+.cam-top strong { font-size: 1rem; }
+.cam-icon { background: rgba(255,255,255,.12); color: #fff; border: 0; width: 44px; height: 44px; border-radius: 50%; font-size: 1.4rem; cursor: pointer; }
+.cam-icon.on { background: #ffd54f; }
+.cam-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.cam-video { width: 100%; height: 100%; object-fit: contain; background: #000; }
+.cam-guide { position: absolute; inset: 6% 8%; border: 2px dashed rgba(255,255,255,.55); border-radius: 10px; pointer-events: none; }
+.cam-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.cam-flash.on { animation: camflash .35s ease-out; }
+@keyframes camflash { from { opacity: .85; } to { opacity: 0; } }
+.cam-hint { text-align: center; font-size: .9rem; padding: 6px; color: #ddd; min-height: 1.6em; }
+.cam-bottom { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 10px 16px calc(env(safe-area-inset-bottom) + 16px); }
+.cam-side { display: flex; align-items: center; gap: 8px; justify-content: center; }
+.cam-side:first-child { justify-content: flex-start; }
+.cam-side:last-child { justify-content: flex-end; }
+.cam-thumb { width: 44px; height: 60px; object-fit: cover; border-radius: 6px; border: 2px solid #fff; background: #222; }
+.cam-thumb:not([src]) { visibility: hidden; }
+.cam-count { font-weight: 700; font-size: .9rem; }
+.cam-shutter { width: 76px; height: 76px; border-radius: 50%; border: 5px solid #fff; background: #fff; box-shadow: inset 0 0 0 4px #000; cursor: pointer; }
+.cam-shutter:active { transform: scale(.94); }
+.cam-shutter:disabled { opacity: .5; }
+.cam-done { background: var(--red); color: #fff; border: 0; border-radius: 22px; padding: 12px 20px; font-weight: 700; font-size: 1rem; cursor: pointer; }
+.modal-body.center { text-align: center; }
+.big-count { font-size: 1.3rem; font-weight: 700; color: var(--ok); margin: 6px 0; }
+.col { display: flex; flex-direction: column; gap: 10px; }

@@ -7,6 +7,7 @@ import { addFilesToProject, STATUS } from './project.js';
 import { importMathBank, examSubtitle } from './exam.js';
 import { lock } from '../grading/lock.js';
 import { finalizeProject } from '../grading/finalize.js';
+import { captureMany } from './camera.js';
 import { PROVIDERS, mockResponse } from '../grading/providers.js';
 import { manualPrompt, headerPrompt } from '../grading/prompt.js';
 import { extractJson, mergeBatches, totals, fmt } from '../grading/parse.js';
@@ -253,7 +254,16 @@ async function splitTab(session, exam, body) {
       h('small', { class: 'muted' }, 'Học sinh làm trên giấy riêng thì đề phải có chữ (hoặc ảnh) và đáp án của từng mã đề. File MathBank có sẵn cả đề, đáp án và danh sách lớp.')),
     h('div', { class: 'hero-actions' },
       h('button', { class: 'btn primary big', onclick: () => add({ accept: 'application/pdf,image/*', multiple: true }) }, '📄  Chọn PDF / ảnh cả lớp'),
-      h('button', { class: 'btn big', onclick: () => add({ accept: 'image/*', multiple: false, capture: 'environment' }) }, '📷  Chụp thêm')),
+      h('button', { class: 'btn big', onclick: () => captureMany({
+        title: session.name, startCount: pages.length,
+        onCapture: (f) => addFilesToProject(session, [f], null, 'sessions'),
+        onDone: async () => {
+          const all2 = await sessionPages(session);
+          if (!session.segments.length && all2.length) session.segments = segmentsEven(all2.length, all2.length, roster).slice(0, 1);
+          await syncProjects(session, all2);
+          rerender(session, 'split');
+        },
+      }) }, '📷  Chụp bài')),
     pages.length ? h('p', { class: 'muted small' }, `${pages.length} trang · ${session.segments.length} bài${roster.length ? ` · danh sách lớp ${roster.length} em` : ''}`) : h('p', { class: 'empty' }, 'Chưa có trang nào. Chọn file PDF scan bài cả lớp (mỗi em một hoặc vài trang, nối liền nhau).'),
     pages.length ? h('section', { class: 'card' },
       h('h2', {}, 'Tách theo học sinh'),

@@ -14,6 +14,7 @@ import { canvasesToPdf, download, offerFile, safeFileName } from '../render/pdf.
 import { PROVIDERS } from '../grading/providers.js';
 import { renderReview } from './review.js';
 import { lock } from '../grading/lock.js';
+import { captureMany } from './camera.js';
 
 const TABS = [
   ['pages', '1. Trang'],
@@ -126,10 +127,14 @@ async function pagesTab(project, body) {
 
   append(body, 
     h('div', { class: 'hero-actions' },
-      h('button', { class: 'btn primary big', onclick: () => add({ accept: 'image/*', multiple: false, capture: 'environment' }) }, '📷  Chụp trang'),
+      h('button', { class: 'btn primary big', onclick: () => captureMany({
+        title: project.name, startCount: pages.length,
+        onCapture: (f) => addFilesToProject(project, [f]),
+        onDone: () => renderProject(project.id, 'pages'),
+      }) }, pages.length ? '📷  Chụp thêm trang' : '📷  Chụp bài'),
       h('button', { class: 'btn big', onclick: () => add({ accept: 'image/*,application/pdf', multiple: true }) }, '🖼  Chọn ảnh / PDF')
     ),
-    h('p', { class: 'muted small' }, 'Mỗi lần chụp một trang, theo đúng thứ tự. Đặt giấy trên nền tối, đủ sáng, chụp thẳng. Bấm vào trang để chỉnh góc, xoay, bộ lọc. Đã có PDF scan từ app khác thì chọn file PDF.'),
+    h('p', { class: 'muted small' }, 'Bấm "Chụp" rồi chụp lần lượt từng trang theo đúng thứ tự: mỗi lần bấm nút tròn là thêm một trang vào cuối bài, chụp hết thì bấm "Xong". Đặt giấy trên nền tối, đủ sáng, chụp thẳng. Bấm vào trang để chỉnh góc, xoay, bộ lọc; dùng ‹ › để đổi thứ tự. Đã có PDF scan từ app khác thì chọn file PDF.'),
     pages.length ? grid : h('p', { class: 'empty' }, 'Chưa có trang nào.'),
     pages.length ? h('div', { class: 'sticky-actions' },
       h('button', { class: 'btn', onclick: async () => {

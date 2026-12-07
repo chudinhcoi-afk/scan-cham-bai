@@ -3,6 +3,7 @@
 // chép lại đề nên AI luôn được gửi kèm đề của đúng mã đề em làm.
 // Nạp nhanh: file MathBank (.mbpde.json) có sẵn đề, đáp án, lời giải, danh sách lớp.
 import { h, mount, header, toast, busy, pickFiles } from './dom.js';
+import { captureMany } from './camera.js';
 import { get, put, uid } from '../db.js';
 import { blobToCanvas, canvasToBlob, detectPaper, processPage, CAPTURE_SIDE, ORIGINAL_QUALITY, PAGE_QUALITY } from '../scan/image.js';
 import { pdfToImageBlobs, pdfToText } from '../scan/pdfimport.js';
@@ -138,8 +139,8 @@ function renderEditor(exam, target, save, title, back, isVariant, self) {
     } }, '×')))));
   drawGallery();
 
-  const addPages = async (opts) => {
-    const files = await pickFiles(opts);
+  const addPages = async (opts, given) => {
+    const files = given || await pickFiles(opts);
     if (!files.length) return;
     const b = busy('Đang đọc đề...');
     try {
@@ -212,7 +213,11 @@ function renderEditor(exam, target, save, title, back, isVariant, self) {
       h('section', { class: 'card' },
         h('h2', {}, 'Ảnh hoặc PDF đề'),
         h('div', { class: 'row wrap' },
-          h('button', { class: 'btn', onclick: () => addPages({ accept: 'image/*', multiple: false, capture: 'environment' }) }, '📷 Chụp đề'),
+          h('button', { class: 'btn', onclick: () => captureMany({
+            title: 'Chụp đề', startCount: target.pages.length,
+            onCapture: (f) => addPages(null, [f]),
+            onDone: () => drawGallery(),
+          }) }, '📷 Chụp đề'),
           h('button', { class: 'btn', onclick: () => addPages({ accept: 'image/*,application/pdf', multiple: true }) }, '🖼 Chọn ảnh / PDF')),
         gallery,
         h('small', { class: 'muted' }, 'Đề ngắn (≤ 6 trang) được gửi kèm ảnh mỗi lần chấm. Đề dài nên chép thành chữ một lần ("Chép đề bằng AI") rồi dùng lại cho mọi học sinh.')
