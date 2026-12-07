@@ -219,3 +219,8 @@ body.no-scroll { overflow: hidden; }
 .modal-body.center { text-align: center; }
 .big-count { font-size: 1.3rem; font-weight: 700; color: var(--ok); margin: 6px 0; }
 .col { display: flex; flex-direction: column; gap: 10px; }
+
+/* Báo có bản mới */
+.update-bar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 90; padding: 14px 16px; border: 0; border-radius: 14px; background: #1f6feb; color: #fff; font: inherit; font-weight: 600; box-shadow: 0 6px 24px rgba(0,0,0,.25); cursor: pointer; }
+.center { text-align: center; }
+.btn.big.wide { flex-basis: 100%; }

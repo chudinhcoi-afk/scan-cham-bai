@@ -14,7 +14,8 @@ import { canvasesToPdf, download, offerFile, safeFileName } from '../render/pdf.
 import { PROVIDERS } from '../grading/providers.js';
 import { renderReview } from './review.js';
 import { lock } from '../grading/lock.js';
-import { captureMany } from './camera.js';
+import { captureMany, cameraRequest } from './camera.js';
+import { exportScanPdf } from './scanpdf.js';
 
 const TABS = [
   ['pages', '1. Trang'],
@@ -46,9 +47,16 @@ export async function renderProject(id, tab = 'pages') {
 
 // ---------------- Tab Trang ----------------
 // store: 'projects' (bài lẻ) hoặc 'sessions' (file cả lớp, trang thuộc kỳ kiểm tra)
-export async function addFilesToProject(project, files, onProgress, store = 'projects') {
-  let pages = await pagesOf(project.id);
-  let order = pages.length ? pages[pages.length - 1].order + 1 : 0;
+// seq: đối tượng giữ thứ tự/số trang suốt một lượt chụp liên tục, để mỗi lần chụp
+// không phải đọc lại mọi trang (hàng trăm trang thì rất chậm).
+export async function addFilesToProject(project, files, onProgress, store = 'projects', seq = null) {
+  if (!seq || seq.next == null) {
+    const pages = await pagesOf(project.id);
+    seq ||= {};
+    seq.next = pages.length ? pages[pages.length - 1].order + 1 : 0;
+    seq.count = pages.length;
+  }
+  let order = seq.next;
   let added = 0;
   for (const f of files) {
     const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
@@ -72,12 +80,24 @@ export async function addFilesToProject(project, files, onProgress, store = 'pro
       pg.updatedAt = Date.now();
       await put('pages', pg);
       added++;
+      seq.next = order;
+      seq.count++;
     }
   }
-  project.pageCount = (await pagesOf(project.id)).length;
+  project.pageCount = seq.count;
   project.updatedAt = Date.now();
   await put(store, project);
   return added;
+}
+
+// Mở camera chụp liên tục, trang nối vào cuối bài
+export function openCamera(project, startCount) {
+  const seq = {};
+  return captureMany({
+    title: project.name, startCount,
+    onCapture: (f) => addFilesToProject(project, [f], null, 'projects', seq),
+    onDone: () => renderProject(project.id, 'pages'),
+  });
 }
 
 async function pagesTab(project, body) {
@@ -117,7 +137,7 @@ async function pagesTab(project, body) {
   const grid = h('div', { class: 'thumb-grid' }, pages.map((p, i) => {
     const url = URL.createObjectURL(p.thumb || p.processed || p.original);
     return h('div', { class: 'thumb' },
-      h('img', { src: url, alt: `Trang ${i + 1}`, onclick: () => (location.hash = `#/p/${project.id}/page/${p.id}`) }),
+      h('img', { src: url, loading: 'lazy', alt: `Trang ${i + 1}`, onclick: () => (location.hash = `#/p/${project.id}/page/${p.id}`) }),
       h('div', { class: 'thumb-bar' },
         h('button', { class: 'mini', onclick: () => move(i, -1), disabled: i === 0 }, '‹'),
         h('span', {}, `Trang ${i + 1}`),
@@ -127,29 +147,20 @@ async function pagesTab(project, body) {
 
   append(body, 
     h('div', { class: 'hero-actions' },
-      h('button', { class: 'btn primary big', onclick: () => captureMany({
-        title: project.name, startCount: pages.length,
-        onCapture: (f) => addFilesToProject(project, [f]),
-        onDone: () => renderProject(project.id, 'pages'),
-      }) }, pages.length ? '📷  Chụp thêm trang' : '📷  Chụp bài'),
+      h('button', { class: 'btn primary big', onclick: () => openCamera(project, pages.length) }, pages.length ? '📷  Chụp thêm trang (liên tục)' : '📷  Chụp liên tục nhiều trang'),
       h('button', { class: 'btn big', onclick: () => add({ accept: 'image/*,application/pdf', multiple: true }) }, '🖼  Chọn ảnh / PDF')
     ),
-    h('p', { class: 'muted small' }, 'Bấm "Chụp" rồi chụp lần lượt từng trang theo đúng thứ tự: mỗi lần bấm nút tròn là thêm một trang vào cuối bài, chụp hết thì bấm "Xong". Đặt giấy trên nền tối, đủ sáng, chụp thẳng. Bấm vào trang để chỉnh góc, xoay, bộ lọc; dùng ‹ › để đổi thứ tự. Đã có PDF scan từ app khác thì chọn file PDF.'),
+    h('p', { class: 'muted small' }, 'Bấm nút chụp ở trên: camera mở trong ứng dụng, mỗi lần bấm nút tròn là thêm một trang vào cuối (lật trang rồi bấm tiếp, không cần chờ), chụp hết thì bấm "Xong". Đặt giấy trên nền tối, đủ sáng, chụp thẳng. Bấm vào trang để chỉnh góc, xoay, bộ lọc; dùng ‹ › để đổi thứ tự. Đã có PDF scan từ app khác thì chọn file PDF.'),
     pages.length ? grid : h('p', { class: 'empty' }, 'Chưa có trang nào.'),
     pages.length ? h('div', { class: 'sticky-actions' },
-      h('button', { class: 'btn', onclick: async () => {
-        const b = busy('Đang tạo PDF...');
-        try {
-          const cs = [];
-          for (const p of pages) cs.push(await blobToCanvas(p.processed || p.original));
-          const f = new File([canvasesToPdf(cs)], safeFileName(project.name) + ' - scan.pdf', { type: 'application/pdf' });
-          b.done();
-          offerFile(f, { title: 'PDF scan' });
-        } finally { b.done(); }
-      } }, 'PDF scan'),
+      h('button', { class: 'btn', onclick: () => exportScanPdf(pages, project.name) }, `📄 PDF ${pages.length} trang`),
       h('button', { class: 'btn primary', onclick: () => (location.hash = `#/p/${project.id}/exam`) }, 'Tiếp: chọn đề ›')
     ) : null
   );
+  if (cameraRequest.id === project.id) {
+    cameraRequest.id = null;
+    openCamera(project, pages.length);
+  }
 }
 
 // ---------------- Tab Đề ----------------

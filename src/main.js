@@ -57,3 +57,22 @@ requestPersist();
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
+
+// App mở lại từ nền (đã thêm vào màn hình chính) không tự tải lại: kiểm tra có bản mới
+// trên mạng không, có thì hiện nút "Cập nhật".
+async function checkUpdate() {
+  if (!import.meta.env.PROD || document.querySelector('.update-bar')) return;
+  try {
+    const html = await (await fetch('./?v=' + Date.now(), { cache: 'no-store' })).text();
+    const latest = html.match(/assets\/index-[\w-]+\.js/)?.[0];
+    const mine = [...document.scripts].map((s) => s.src.match(/assets\/index-[\w-]+\.js/)?.[0]).find(Boolean);
+    if (!latest || !mine || latest === mine) return;
+    const bar = document.createElement('button');
+    bar.className = 'update-bar';
+    bar.textContent = '⬆ Có bản mới của ứng dụng — chạm để cập nhật';
+    bar.onclick = () => location.reload();
+    document.body.append(bar);
+  } catch {}
+}
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkUpdate());
+setTimeout(checkUpdate, 3000);

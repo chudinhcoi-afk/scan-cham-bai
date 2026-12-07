@@ -63,6 +63,8 @@ export function pickFiles({ accept = 'image/*', multiple = true, capture } = {})
       resolve([...inp.files]);
       inp.remove();
     });
+    // Bấm Huỷ trong máy ảnh / trình chọn file (trình duyệt mới có sự kiện 'cancel')
+    inp.addEventListener('cancel', () => { resolve([]); inp.remove(); });
     document.body.append(inp);
     inp.click();
   });

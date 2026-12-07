@@ -25,6 +25,55 @@ export function createPdf({ quality = 0.82 } = {}) {
   };
 }
 
+// Kích thước ảnh JPEG đọc từ phần đầu file (khung SOF), không cần giải nén ảnh
+export function jpegSize(bytes) {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let i = 2;
+  while (i + 9 < bytes.length) {
+    if (bytes[i] !== 0xff) { i++; continue; }
+    const m = bytes[i + 1];
+    if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7) || m === 0xff) { i += m === 0xff ? 1 : 2; continue; }
+    const len = (bytes[i + 2] << 8) | bytes[i + 3];
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+      return { height: (bytes[i + 5] << 8) | bytes[i + 6], width: (bytes[i + 7] << 8) | bytes[i + 8] };
+    }
+    i += 2 + len;
+  }
+  return null;
+}
+
+// PDF từ các trang đã scan: nhúng thẳng ảnh JPEG đã lưu (không giải nén, không nén lại),
+// nên hàng trăm trang vẫn nhanh, nhẹ bộ nhớ, giữ nguyên độ nét.
+export async function pagesToPdf(pages, { title, onPage, toCanvas } = {}) {
+  const A4W = 595.28;
+  let doc = null;
+  for (let i = 0; i < pages.length; i++) {
+    onPage?.(i, pages.length);
+    const pg = pages[i];
+    let img = null, size = null;
+    if (pg.processed && /jpe?g/.test(pg.processed.type || 'image/jpeg')) {
+      img = new Uint8Array(await pg.processed.arrayBuffer());
+      size = jpegSize(img);
+    }
+    if (!size) {
+      // Không đọc được ảnh JPEG đã xử lý: vẽ lại từ ảnh (chậm hơn)
+      const c = await toCanvas(pg);
+      size = { width: c.width, height: c.height };
+      img = c.toDataURL('image/jpeg', 0.82);
+      c.width = c.height = 1;
+    }
+    const w = A4W, hgt = (size.height / size.width) * A4W;
+    const orient = hgt >= w ? 'portrait' : 'landscape';
+    if (!doc) doc = new jsPDF({ unit: 'pt', format: [w, hgt], orientation: orient, compress: true });
+    else doc.addPage([w, hgt], orient);
+    doc.addImage(img, 'JPEG', 0, 0, w, hgt, 'p' + i, 'NONE');
+    img = null;
+  }
+  if (!doc) throw new Error('Không có trang nào để xuất');
+  if (title) doc.setProperties({ title });
+  return doc.output('blob');
+}
+
 export function canvasesToPdf(canvases, { quality = 0.82, title } = {}) {
   const pdf = createPdf({ quality });
   for (const c of canvases) pdf.add(c);

@@ -4,6 +4,7 @@ import { totals, fmt, mergeBatches } from '../grading/parse.js';
 import { loadSettings } from './settings.js';
 import { newSession } from './session.js';
 import { importMathBank, examSubtitle } from './exam.js';
+import { cameraRequest } from './camera.js';
 
 export async function newProject(name, examId = null) {
   const p = { id: uid(), name: name || 'Bài mới', examId, createdAt: Date.now(), updatedAt: Date.now(), batches: [] };
@@ -26,6 +27,14 @@ export async function renderHome() {
     const name = prompt('Tên bài (vd: Nguyễn Văn A – 10A1 – KT giữa kỳ):', '');
     if (name === null) return;
     const p = await newProject(name.trim() || `Bài ${projects.length + 1}`);
+    location.hash = `#/p/${p.id}/pages`;
+  };
+  // Scan nhiều trang thành một file: tạo bài, mở camera ngay, tên sửa sau được
+  const scan = async () => {
+    const d = new Date();
+    const p2 = (n) => String(n).padStart(2, '0');
+    const p = await newProject(`Scan ${p2(d.getHours())}:${p2(d.getMinutes())} ${p2(d.getDate())}/${p2(d.getMonth() + 1)}`);
+    cameraRequest.id = p.id;
     location.hash = `#/p/${p.id}/pages`;
   };
   const createExam = async () => {
@@ -59,7 +68,8 @@ export async function renderHome() {
       settings.provider === 'mock' ? h('div', { class: 'banner' }, 'Đang ở chế độ chạy thử (kết quả giả lập). Vào ', h('a', { href: '#/settings' }, 'Cài đặt'), ' để chọn AI chấm thật, hoặc dùng "Gửi thủ công" khi chấm.') : null,
       h('div', { class: 'hero-actions' },
         h('button', { class: 'btn primary big', onclick: newSession }, '📚  Chấm cả lớp'),
-        h('button', { class: 'btn big', onclick: create }, '📷  Chấm một bài')
+        h('button', { class: 'btn big', onclick: create }, '📝  Chấm một bài'),
+        h('button', { class: 'btn big wide', onclick: scan }, '📷  Scan liên tục nhiều trang → 1 file PDF')
       ),
       h('section', {},
         h('h2', {}, 'Kỳ kiểm tra'),
@@ -88,7 +98,8 @@ export async function renderHome() {
               } }, '🗑'))))
           : h('p', { class: 'muted' }, 'Đề dùng chung cho cả lớp, có thể nhiều mã đề: dán chữ / chụp / PDF đề kèm đáp án, hoặc nạp file MathBank. Học sinh làm trên giấy riêng thì bắt buộc có đề.')
       ),
-      h('p', { class: 'muted small' }, 'Dữ liệu và khoá API chỉ lưu trên máy này. Ảnh bài làm chỉ được gửi tới AI mà thầy/cô chọn khi bấm chấm.')
+      h('p', { class: 'muted small' }, 'Dữ liệu và khoá API chỉ lưu trên máy này. Ảnh bài làm chỉ được gửi tới AI mà thầy/cô chọn khi bấm chấm.'),
+      h('p', { class: 'muted small center' }, `Phiên bản ${__BUILD__}`)
     )
   ));
 }
