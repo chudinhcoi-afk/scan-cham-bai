@@ -85,7 +85,11 @@ Mỗi câu (hoặc mỗi ý nhỏ nếu đề chia điểm theo ý) là một m�
 // Phần chữ đi kèm từng lô (lần gửi)
 export function batchText({ batch, totalBatches, pageNums, totalPages, exam, examImagesCount }) {
   const lines = [];
-  lines.push(`Lần gửi ${batch}/${totalBatches}: bài làm gồm ${pageNums.length} trang (Trang ${pageNums[0]}${pageNums.length > 1 ? '–' + pageNums[pageNums.length - 1] : ''}) trong tổng số ${totalPages} trang của bài.`);
+  const contiguous = pageNums.every((n, i) => i === 0 || n === pageNums[i - 1] + 1);
+  const which = contiguous
+    ? `Trang ${pageNums[0]}${pageNums.length > 1 ? '–' + pageNums[pageNums.length - 1] : ''}`
+    : 'các Trang ' + pageNums.join(', ');
+  lines.push(`Lần gửi ${batch}/${totalBatches}: bài làm gồm ${pageNums.length} trang (${which}) trong tổng số ${totalPages} trang của bài.`);
   if (totalBatches > 1) {
     lines.push('Chỉ chấm những câu có bài làm nằm trong các trang này. Các trang khác được chấm ở lần gửi khác.');
   }
@@ -123,5 +127,24 @@ export function manualPrompt(settings, ctx) {
 ------------------------------
 ${batchText(ctx)}
 
-(Ảnh bài làm nằm trong file PDF đính kèm, mỗi trang có nhãn "Trang N" ở góc trên.)`;
+(Ảnh bài làm nằm trong file PDF đính kèm, mỗi trang có nhãn "Trang N" ở góc trên.)
+
+NẾU BÀI QUÁ DÀI, KHÔNG TRẢ LỜI HẾT TRONG MỘT LẦN: chấm trọn vẹn đến hết một trang rồi dừng (không bỏ dở giữa trang), đóng JSON cho hợp lệ và ghi vào "summary": "CHƯA XONG – còn từ Trang N". Ứng dụng sẽ tự gửi tiếp các trang còn lại.`;
+}
+
+// Trang nào trong lần gửi chưa có kết quả (AI bỏ sót hoặc dừng giữa chừng)?
+// Trả về số trang cần gửi bổ sung và các mục nên bỏ (trang chấm dở).
+export function findMissingPages(items, pageNums, { truncated = false, summary = '' } = {}) {
+  const has = new Set(items.map((it) => it.page));
+  let from = Infinity;
+  const m = String(summary).match(/CHƯA XONG[^0-9]*?(\d+)/i);
+  if (m) from = Number(m[1]);
+  if (truncated && has.size) {
+    // Bị cắt: trang cuối có kết quả có thể mới chấm dở -> chấm lại cả trang đó
+    const last = Math.max(...pageNums.filter((p) => has.has(p)));
+    from = Math.min(from, last);
+  }
+  const missing = pageNums.filter((p) => p >= from || !has.has(p));
+  const keep = items.filter((it) => it.page < from);
+  return { missing, keep };
 }

@@ -1,11 +1,11 @@
 // Màn hình một bài: các tab Trang / Đề / Chấm. (Tab Kết quả ở review.js)
 import { h, mount, header, toast, busy, pickFiles, copyText, modal, append } from './dom.js';
-import { get, put, all, uid, pagesOf, del } from '../db.js';
+import { get, put, all, uid, pagesOf } from '../db.js';
 import { blobToCanvas, detectPaper, processPage, canvasToBlob, scaleCanvas } from '../scan/image.js';
 import { pdfToImageBlobs } from '../scan/pdfimport.js';
 import { loadSettings, aiConfig } from './settings.js';
 import { planBatches, runGrading, transcribeExam, examText, preparePageImage, prepareExamImage, itemsFromResponse, MAX_EXAM_IMAGES_PER_BATCH } from '../grading/runner.js';
-import { manualPrompt } from '../grading/prompt.js';
+import { manualPrompt, findMissingPages } from '../grading/prompt.js';
 import { extractJson } from '../grading/parse.js';
 import { canvasesToPdf, download, offerFile, safeFileName } from '../render/pdf.js';
 import { PROVIDERS } from '../grading/providers.js';
@@ -174,7 +174,7 @@ async function examTab(project, body) {
 
 // ---------------- Tab Chấm ----------------
 function batchesMatch(batches, pages) {
-  const ids = batches.flatMap((b) => b.pageIds);
+  const ids = batches.filter((b) => !b.supplement).flatMap((b) => b.pageIds);
   return ids.length === pages.length && ids.every((id, i) => id === pages[i].id);
 }
 
@@ -201,12 +201,19 @@ async function gradeTab(project, body) {
     append(body, h('p', { class: 'empty' }, 'Chưa có trang nào. Quay lại bước 1 để quét bài.'));
     return;
   }
-  if (!project.batches?.length || !batchesMatch(project.batches, pages)) {
-    if (project.batches?.length) toast('Các trang đã thay đổi — đã chia lô lại, giữ kết quả các lô không đổi.');
-    replan(project, pages, settings.batchSize);
+  // Mặc định: có khoá API thì chấm tự động, chưa có thì gửi thủ công (ChatGPT, Gemini... bằng tài khoản sẵn có)
+  const hasKey = settings.provider !== 'mock' && !!settings.keys?.[settings.provider];
+  const mode = project.mode || (hasKey ? 'api' : 'manual');
+  // Thủ công: mặc định cả bài một file. Tự động: chia lô nhỏ.
+  const size = mode === 'manual' ? (settings.manualPagesPerFile > 0 ? settings.manualPagesPerFile : pages.length) : settings.batchSize;
+  const main = (project.batches || []).filter((b) => !b.supplement);
+  const nothingDone = !(project.batches || []).some((b) => b.status === 'done');
+  const sizeChanged = main.length !== Math.ceil(pages.length / size);
+  if (!project.batches?.length || !batchesMatch(project.batches, pages) || (nothingDone && sizeChanged)) {
+    if (project.batches?.length && !batchesMatch(project.batches, pages)) toast('Các trang đã thay đổi — đã chia lại, giữ kết quả phần không đổi.');
+    replan(project, pages, size);
     await put('projects', project);
   }
-  const mode = project.mode || (settings.provider === 'mock' ? 'api' : 'api');
   const setMode = async (m) => { project.mode = m; await put('projects', project); renderProject(project.id, 'grade'); };
 
   append(body, 
@@ -223,7 +230,7 @@ const STATUS = { pending: 'Chờ', running: 'Đang chấm…', done: 'Xong', err
 
 function batchList(project) {
   return h('ul', { class: 'batch-list' }, project.batches.map((b) => h('li', { class: 'batch ' + b.status },
-    h('span', {}, `Lô ${b.index + 1}: trang ${b.pageNums[0]}${b.pageNums.length > 1 ? '–' + b.pageNums[b.pageNums.length - 1] : ''}`),
+    h('span', {}, `${b.supplement ? 'Bổ sung' : 'Lô ' + (b.index + 1)}: trang ${b.pageNums[0]}${b.pageNums.length > 1 ? '–' + b.pageNums[b.pageNums.length - 1] : ''}`),
     h('span', { class: 'status' }, STATUS[b.status] + (b.status === 'done' ? ` · ${b.items.length} câu` : '')),
     b.error ? h('small', { class: 'err' }, b.error) : null
   )));
@@ -309,6 +316,12 @@ async function apiMode(project, pages, settings, body) {
 }
 
 // ---------------- Chế độ thủ công ----------------
+function afterPaste(project) {
+  const target = `#/p/${project.id}/${project.batches.every((x) => x.status === 'done') ? 'review' : 'grade'}`;
+  if (location.hash === target) renderProject(project.id, 'grade');
+  else location.hash = target;
+}
+
 // Dùng được với MỌI AI có ô chat nhận file (ChatGPT, Gemini, Claude, Copilot, Grok, DeepSeek...):
 // 1) tải/chia sẻ PDF lô  2) dán prompt  3) dán JSON AI trả về vào đây.
 async function manualMode(project, pages, settings, body) {
@@ -327,27 +340,45 @@ async function manualMode(project, pages, settings, body) {
     let k = 1;
     for (const eb of examImgs) cs.push((await prepareExamImage(eb, k++)).canvas);
     for (let i = 0; i < b.pageIds.length; i++) cs.push((await preparePageImage(byId.get(b.pageIds[i]), b.pageNums[i])).canvas);
-    return new File([canvasesToPdf(cs, { quality: 0.8 })], safeFileName(`${project.name} - lo ${b.index + 1}.pdf`), { type: 'application/pdf' });
+    return new File([canvasesToPdf(cs, { quality: 0.8 })], safeFileName(`${project.name}${single ? '' : b.supplement ? ' - bo sung' : ' - phan ' + (b.index + 1)}.pdf`), { type: 'application/pdf' });
   };
 
+  const range = (nums) => {
+    // 1,2,3,5,7,8 -> "1–3, 5, 7–8"
+    const out = [];
+    for (let i = 0; i < nums.length; i++) {
+      let j = i;
+      while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+      out.push(j > i ? `${nums[i]}–${nums[j]}` : `${nums[i]}`);
+      i = j;
+    }
+    return out.join(', ');
+  };
+  const single = project.batches.filter((x) => !x.supplement).length === 1;
+  const titleOf = (b) => b.supplement
+    ? `Gửi bổ sung: trang ${range(b.pageNums)}`
+    : single ? `Cả bài: ${pages.length} trang` : `Phần ${b.index + 1}: trang ${range(b.pageNums)}`;
+
   const card = (b) => {
-    const ta = h('textarea', { rows: 4, placeholder: 'Dán toàn bộ câu trả lời JSON của AI vào đây...' });
+    const ta = h('textarea', { rows: 4, placeholder: 'Dán toàn bộ câu trả lời của AI vào đây...' });
     const promptText = manualPrompt(settings, ctxFor(b));
-    return h('section', { class: 'card batch-card ' + b.status },
+    return h('section', { class: 'card batch-card ' + b.status + (b.supplement ? ' supplement' : '') },
       h('div', { class: 'row space' },
-        h('strong', {}, `Lô ${b.index + 1}/${project.batches.length}: trang ${b.pageNums.join(', ')}`),
+        h('strong', {}, titleOf(b)),
         h('span', { class: 'status' }, b.status === 'done' ? `✓ ${b.items.length} câu` : STATUS[b.status])),
+      b.supplement && b.status !== 'done' ? h('p', { class: 'small muted' }, 'AI chưa chấm các trang này (bỏ sót hoặc dừng giữa chừng). Gửi tiếp vào cùng đoạn chat cũng được. Nếu đó là trang trống / giấy nháp thì bấm "Bỏ qua".') : null,
+      b.error ? h('p', { class: 'small err' }, b.error) : null,
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn', onclick: async () => {
           const bz = busy('Đang tạo PDF...');
           try {
             const f = await makePdf(b);
             bz.done();
-            offerFile(f, { title: `PDF lô ${b.index + 1}`, hint: 'Chia sẻ sang app AI (ChatGPT, Gemini, Claude...), rồi quay lại bấm "Chép prompt".' });
+            offerFile(f, { title: titleOf(b), hint: 'Chia sẻ sang app AI (ChatGPT, Gemini, Claude...), rồi quay lại bấm "Chép prompt".' });
           } finally { bz.done(); }
         } }, '① Gửi PDF'),
         h('button', { class: 'btn', onclick: async () => { await copyText(promptText); toast('Đã chép prompt — dán vào ô chat cùng file PDF'); } }, '② Chép prompt'),
-        h('button', { class: 'btn ghost', onclick: () => modal(h('pre', { class: 'prompt-view' }, promptText), { title: 'Prompt lô ' + (b.index + 1) }) }, 'Xem')
+        h('button', { class: 'btn ghost', onclick: () => modal(h('pre', { class: 'prompt-view' }, promptText), { title: 'Prompt – ' + titleOf(b) }) }, 'Xem')
       ),
       ta,
       h('button', { class: 'btn primary', onclick: async () => {
@@ -355,17 +386,45 @@ async function manualMode(project, pages, settings, body) {
           const raw = extractJson(ta.value);
           const bandFracs = {};
           for (let i = 0; i < b.pageIds.length; i++) bandFracs[b.pageNums[i]] = (await preparePageImage(byId.get(b.pageIds[i]), b.pageNums[i])).bandFrac;
-          b.items = itemsFromResponse(raw, b, bandFracs);
-          b.summary = String(raw.summary || '');
+          const items = itemsFromResponse(raw, b, bandFracs);
+          const summary = String(raw.summary || '');
+          const { missing, keep } = findMissingPages(items, b.pageNums, { truncated: !!raw.truncated, summary });
+          b.items = keep;
+          b.summary = summary.replace(/CHƯA XONG.*$/i, '').trim();
           b.status = 'done';
-          b.error = raw.truncated ? 'Câu trả lời bị cắt, có thể thiếu câu.' : '';
+          b.error = '';
+          // Trang AI chưa chấm -> tạo phần "gửi bổ sung" ngay sau phần này
+          // Lần dán mới thay thế kết quả cũ: bỏ mọi phần bổ sung (kể cả bổ sung của bổ sung) sinh ra từ phần này
+          const drop = new Set([b.id]);
+          let grew = true;
+          while (grew) {
+            grew = false;
+            for (const x of project.batches) if (x.supplement && drop.has(x.parentId) && !drop.has(x.id)) { drop.add(x.id); grew = true; }
+          }
+          drop.delete(b.id);
+          project.batches = project.batches.filter((x) => !drop.has(x.id));
+          if (missing.length) {
+            const sup = {
+              id: uid(), index: 0, supplement: true, parentId: b.id,
+              pageNums: missing, pageIds: missing.map((n) => b.pageIds[b.pageNums.indexOf(n)]),
+              status: 'pending', error: '', items: [], summary: '',
+            };
+            project.batches.splice(project.batches.indexOf(b) + 1, 0, sup);
+          }
+          project.batches.forEach((x, i) => (x.index = i));
           await put('projects', project);
-          toast(`Đã nhận ${b.items.length} câu`);
-          renderProject(project.id, project.batches.every((x) => x.status === 'done') ? 'review' : 'grade');
+          toast(missing.length ? `Đã nhận ${keep.length} câu. Còn ${missing.length} trang AI chưa chấm — gửi bổ sung.` : `Đã nhận ${keep.length} câu`);
+          afterPaste(project);
         } catch (e) {
           toast(e.message, 'error');
         }
-      } }, '③ Nhận kết quả')
+      } }, '③ Nhận kết quả'),
+      b.supplement && b.status !== 'done' ? h('button', { class: 'btn ghost', onclick: async () => {
+        project.batches = project.batches.filter((x) => x !== b);
+        project.batches.forEach((x, i) => (x.index = i));
+        await put('projects', project);
+        afterPaste(project);
+      } }, 'Bỏ qua') : null
     );
   };
 
@@ -373,9 +432,9 @@ async function manualMode(project, pages, settings, body) {
     h('ol', { class: 'steps muted small' },
       h('li', {}, 'Bấm "Gửi PDF" → chọn app ChatGPT / Gemini / Claude... (hoặc tải về rồi đính kèm vào ô chat).'),
       h('li', {}, 'Bấm "Chép prompt" → dán vào cùng ô chat, gửi đi.'),
-      h('li', {}, 'Chép toàn bộ câu trả lời của AI, dán vào ô bên dưới, bấm "Nhận kết quả".')
+      h('li', {}, 'Chép toàn bộ câu trả lời của AI, dán vào ô bên dưới, bấm "Nhận kết quả". Trang nào AI bỏ sót, app sẽ hiện phần "Gửi bổ sung".')
     ),
-    examImgs.length > MAX_EXAM_IMAGES_PER_BATCH ? h('div', { class: 'banner' }, `Đề có ${examImgs.length} trang ảnh, mỗi PDF sẽ kèm cả đề. Nên vào Kho đề bấm "Chép đề bằng AI" (hoặc dán chữ đề) để file gửi đi nhẹ hơn.`) : null,
+    examImgs.length > MAX_EXAM_IMAGES_PER_BATCH ? h('div', { class: 'banner' }, `Đề có ${examImgs.length} trang ảnh, file gửi đi sẽ kèm cả đề. Nên vào Kho đề bấm "Chép đề bằng AI" (hoặc dán chữ đề) để file gửi đi nhẹ hơn.`) : null,
     project.batches.map(card),
     project.batches.some((b) => b.status === 'done') ? h('div', { class: 'sticky-actions' }, h('button', { class: 'btn primary', onclick: () => (location.hash = `#/p/${project.id}/review`) }, 'Xem kết quả ›')) : null
   );
