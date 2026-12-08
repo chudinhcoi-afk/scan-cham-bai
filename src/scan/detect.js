@@ -69,10 +69,113 @@ export function findDocument(img) {
     if (!best || pick.s > best.s + 1e-9) best = pick;
   }
   if (!best || best.s < 0.5) return null;
+  // Vở mở đôi / hai tờ nằm cạnh nhau: tách theo gáy, giữ trang đang chụp
+  const part = splitSpread(best.q, ctx);
+  if (part) best = { q: part, s: best.s };
   return {
     quad: best.q.map(([x, y]) => [clamp01(x / (w - 1)), clamp01(y / (h - 1))]),
     score: best.s,
   };
+}
+
+// ---------- Tách vở mở đôi ----------
+// Tứ giác tìm được có thể là cả hai trang vở (mép ngoài của cả cuốn vở rõ hơn gáy). Tìm bên trong
+// một đường gáy chạy suốt từ cạnh này sang cạnh đối diện (vệt tối, hoặc chỗ giấy sáng cạnh giấy
+// hơi tối hơn) rồi giữ một bên:
+//  - bên kia bị viền ảnh cắt (trang bên cạnh lọt vào khung) -> giữ bên này;
+//  - cả hai bên trọn vẹn -> giữ bên to hơn, xấp xỉ nhau thì bên gần giữa ảnh hơn.
+// Đường kẻ lề, khung bảng gần mép trang không bị tách nhầm: mỗi bên phải đủ rộng (30%),
+// trừ khi phần hẹp là trang bên cạnh bị viền ảnh cắt.
+function splitSpread(q, ctx) {
+  const { Lb, w, h, Tc, diag, ridgeMin } = ctx;
+  const d = Math.max(2.5, diag * 0.008);
+  const onBorder = (a, b) => [a, b].every(([x, y]) => x < 2.5 || y < 2.5 || x > w - 3.5 || y > h - 3.5);
+  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  // Gáy: chỗ giấy sáng cạnh giấy tối hơn, chênh đều ở hai khoảng cách (không tính vệt tối mảnh:
+  // dòng kẻ ngang của vở cũng là vệt tối mảnh chạy suốt trang)
+  const isSpine = (x, y, nx, ny) => {
+    let sg = 0;
+    if (paperStep(ctx, x, y, nx, ny, d)) sg = Math.sign(bilinear(Lb, w, h, x - nx * d, y - ny * d) - bilinear(Lb, w, h, x + nx * d, y + ny * d));
+    else {
+      const a = bilinear(Lb, w, h, x - nx * d, y - ny * d), b = bilinear(Lb, w, h, x + nx * d, y + ny * d);
+      if (Math.abs(a - b) <= Tc || Math.min(a, b) < ridgeMin) return false;
+      const a2 = bilinear(Lb, w, h, x - nx * 2.5 * d, y - ny * 2.5 * d), b2 = bilinear(Lb, w, h, x + nx * 2.5 * d, y + ny * 2.5 * d);
+      if ((a2 - b2) * Math.sign(a - b) <= Tc * 0.7) return false;
+      sg = Math.sign(a - b);
+    }
+    // cả một dải rộng hai bên vẫn chênh cùng chiều (trang này sáng hơn trang kia); mép dưới một dòng chữ
+    // thì dải rộng gồm cả chữ lẫn khoảng trống ở cả hai bên -> như nhau
+    let A = 0, B = 0, m = 0;
+    for (const o of [2, 3.5, 5, 6.5]) {
+      const xa = x - nx * o * d, ya = y - ny * o * d, xb = x + nx * o * d, yb = y + ny * o * d;
+      if (Math.min(xa, xb, ya, yb) < 1 || Math.max(xa, xb) > w - 2 || Math.max(ya, yb) > h - 2) continue;
+      A += bilinear(Lb, w, h, xa, ya); B += bilinear(Lb, w, h, xb, yb); m++;
+    }
+    return m >= 2 && (A - B) / m * sg > Math.max(3, Tc * 0.5);
+  };
+  const score = (k, t1, t2) => {
+    const [A0, A1] = k === 0 ? [q[0], q[1]] : [q[1], q[2]]; // cạnh thứ nhất
+    const [B0, B1] = k === 0 ? [q[3], q[2]] : [q[0], q[3]]; // cạnh đối diện (cùng chiều)
+    const P = lerp(A0, A1, t1), Q = lerp(B0, B1, t2);
+    const len = Math.hypot(Q[0] - P[0], Q[1] - P[1]);
+    if (len < 20) return null;
+    const nx = (Q[1] - P[1]) / len, ny = -(Q[0] - P[0]) / len;
+    let hit = 0, n = 0;
+    for (let s = 0.06; s <= 0.94; s += 0.04) {
+      const [x, y] = lerp(P, Q, s);
+      n++;
+      if (isSpine(x, y, nx, ny)) hit++;
+    }
+    return { f: hit / n, k, t1, t2, P, Q };
+  };
+  let best = null;
+  // k = 0: đường cắt nối cạnh trên với cạnh dưới (gáy dọc); k = 1: nối cạnh trái với cạnh phải.
+  // Dò thô (bước 1%) rồi dò kỹ quanh chỗ tốt nhất (bước 0,25%).
+  for (let k = 0; k < 2; k++) {
+    for (let t1 = 0.05; t1 <= 0.95; t1 += 0.01) {
+      for (let t2 = Math.max(0.05, t1 - 0.25); t2 <= Math.min(0.95, t1 + 0.25); t2 += 0.01) {
+        const c = score(k, t1, t2);
+        if (c && c.f >= 0.6 && (!best || c.f > best.f)) best = c;
+      }
+    }
+  }
+  if (best) {
+    const c0 = best;
+    for (let a = -0.01; a <= 0.01; a += 0.0025) for (let b = -0.01; b <= 0.01; b += 0.0025) {
+      const c = score(c0.k, c0.t1 + a, c0.t2 + b);
+      if (c && c.f > best.f) best = c;
+    }
+    if (best.f < 0.65) best = null;
+  }
+  if (!best) return null;
+  const { k, t1, t2, P, Q } = best;
+  // hai phần: phần 1 chứa đầu cạnh (A0/B0), phần 2 chứa cuối cạnh (A1/B1)
+  const parts = k === 0
+    ? [[q[0], P, Q, q[3]], [P, q[1], q[2], Q]]
+    : [[q[0], q[1], P, Q], [Q, P, q[2], q[3]]];
+  const frac = [(t1 + t2) / 2, 1 - (t1 + t2) / 2];
+  const cut = parts.map((pq) => pq.some((_, i) => onBorder(pq[i], pq[(i + 1) % 4])));
+  const ok = [0, 1].map((i) => frac[i] >= 0.3 || (cut[i] && frac[i] >= 0.08));
+  if (!ok[0] || !ok[1]) return null;
+  // lượng chữ/nét mực trong mỗi phần (trang trắng ít khi là trang cần chụp)
+  // (đo bằng độ gắt trung bình của ảnh: chữ viết nhiều nét gắt, trang trắng có dòng kẻ thì ít)
+  const ink = parts.map((pq) => {
+    let sum = 0, tot = 0;
+    for (let a = 0.08; a < 0.92; a += 0.02) for (let b = 0.08; b < 0.92; b += 0.02) {
+      const [x, y] = lerp(lerp(pq[0], pq[1], a), lerp(pq[3], pq[2], a), b);
+      sum += ctx.mag[(Math.round(y) * w + Math.round(x))] || 0; tot++;
+    }
+    return sum / tot;
+  });
+  let keep;
+  if (cut[0] !== cut[1]) keep = cut[0] ? 1 : 0;
+  else if (Math.max(...ink) > 1.5 * Math.min(...ink)) keep = ink[0] > ink[1] ? 0 : 1;
+  else if (Math.max(frac[0], frac[1]) / Math.min(frac[0], frac[1]) > 1.25) keep = frac[0] > frac[1] ? 0 : 1;
+  else {
+    const dc = parts.map((pq) => Math.hypot(pq.reduce((t, p) => t + p[0], 0) / 4 - w / 2, pq.reduce((t, p) => t + p[1], 0) / 4 - h / 2));
+    keep = dc[0] <= dc[1] ? 0 : 1;
+  }
+  return parts[keep];
 }
 
 // ---------- Tìm đường thẳng (Hough) và ghép tứ giác ----------
@@ -182,22 +285,24 @@ function profile(l, ctx) {
   const n = 2 * D + 1;
   const pos = new Uint16Array(n + 1), neg = new Uint16Array(n + 1), out = new Uint16Array(n + 1), rid = new Uint16Array(n + 1);
   const posF = new Uint16Array(n + 1), negF = new Uint16Array(n + 1); // như pos/neg nhưng phía tối vẫn tối ở xa
+  const pst = new Uint16Array(n + 1); // mép giấy-giấy (trang vở cạnh trang vở): chênh nhẹ nhưng đều
   const ox = l.rho * l.c, oy = l.rho * l.s, dx = -l.s, dy = l.c;
   const ok = (x, y) => x >= 1 && y >= 1 && x <= w - 2 && y <= h - 2;
   let run = 0, best = 0, sign = 0, gap = 0, rrun = 0, rbest = 0, rgap = 0;
   for (let k = 0; k < n; k++) {
     const u = k - D, x = ox + dx * u, y = oy + dy * u;
     const xa = x - l.c * d, ya = y - l.s * d, xb = x + l.c * d, yb = y + l.s * d;
-    let p = 0, q = 0, o = 0, r = 0, f = 0;
+    let p = 0, q = 0, o = 0, r = 0, f = 0, ps = 0;
     if (!ok(xa, ya) || !ok(xb, yb)) o = 1;
     else {
       const diff = bilinear(Lb, w, h, xa, ya) - bilinear(Lb, w, h, xb, yb); // phía -n trừ phía +n
       if (diff > Tc) p = 1; else if (diff < -Tc) q = 1;
       if (p || q) f = darkStays(ctx, x, y, l.c * (p ? 1 : -1), l.s * (p ? 1 : -1), d);
       r = ridgeAt(ctx, x, y, l.c, l.s, d) > Tc ? 1 : 0;
+      ps = paperStep(ctx, x, y, l.c, l.s, d);
     }
     pos[k + 1] = pos[k] + p; neg[k + 1] = neg[k] + q; out[k + 1] = out[k] + o; rid[k + 1] = rid[k] + r;
-    posF[k + 1] = posF[k] + (p & f); negF[k + 1] = negF[k] + (q & f);
+    posF[k + 1] = posF[k] + (p & f); negF[k + 1] = negF[k] + (q & f); pst[k + 1] = pst[k] + ps;
     if (r) { rrun += 1 + rgap; rgap = 0; } else if (rrun && ++rgap > 3) { rrun = 0; rgap = 0; }
     if (rrun > rbest) rbest = rrun;
     // dải chênh sáng cùng dấu dài nhất (cho phép hở 3px)
@@ -207,7 +312,7 @@ function profile(l, ctx) {
     else if (sign && ++gap > 3) { sign = 0; run = 0; gap = 0; }
     if (run > best) best = run;
   }
-  Object.assign(l, { D, pos, neg, out, rid, posF, negF, ox, oy, dx, dy, run: best, rrun: rbest });
+  Object.assign(l, { D, pos, neg, out, rid, posF, negF, pst, ox, oy, dx, dy, run: best, rrun: rbest });
 }
 
 function quickScore(q, lines, w, h) {
@@ -227,9 +332,9 @@ function quickScore(q, lines, w, h) {
     const mx = (a[0] + b[0]) / 2 - cx, my = (a[1] + b[1]) / 2 - cy;
     const outwardPlus = mx * l.c + my * l.s > 0;
     const P = l.pos[k1] - l.pos[k0], N = l.neg[k1] - l.neg[k0], O = l.out[k1] - l.out[k0], Rd = l.rid[k1] - l.rid[k0];
-    const PF = l.posF[k1] - l.posF[k0], NF = l.negF[k1] - l.negF[k0];
+    const PF = l.posF[k1] - l.posF[k0], NF = l.negF[k1] - l.negF[k0], PS = l.pst[k1] - l.pst[k0];
     const brighterInside = outwardPlus ? P : N, darkerInside = outwardPlus ? NF : PF;
-    const side = (Math.max(brighterInside, darkerInside * 0.7, Rd * RIDGE_W) + O * 0.35) / total;
+    const side = (Math.max(brighterInside, darkerInside * 0.7, Rd * RIDGE_W, PS * PSTEP_W) + O * 0.35) / total;
     outAll += O / total;
     sum += side; min = Math.min(min, side);
   }
@@ -259,7 +364,7 @@ function contrastScore(q, ctx, N) {
     const a = q[k], b = q[(k + 1) % 4];
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const nx = (b[1] - a[1]) / len, ny = -(b[0] - a[0]) / len; // pháp tuyến hướng ra ngoài
-    let pos = 0, neg = 0, cnt = 0, out = 0, rid = 0;
+    let pos = 0, neg = 0, cnt = 0, out = 0, rid = 0, pst = 0;
     for (let s = 0; s <= N; s++) {
       const t = 0.06 + 0.88 * (s / N);
       const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
@@ -269,8 +374,9 @@ function contrastScore(q, ctx, N) {
       cnt++;
       if (diff > Tc) pos++; else if (diff < -Tc && darkStays(ctx, x, y, -nx, -ny, d)) neg++;
       if (ridgeAt(ctx, x, y, nx, ny, d) > Tc) rid++;
+      pst += paperStep(ctx, x, y, nx, ny, d);
     }
-    const side = (Math.max(pos, neg * 0.7, rid * RIDGE_W) + out * 0.35) / (cnt + out);
+    const side = (Math.max(pos, neg * 0.7, rid * RIDGE_W, pst * PSTEP_W) + out * 0.35) / (cnt + out);
     sides.push(side);
     outAll += out / (cnt + out);
     sum += side; min = Math.min(min, side);
@@ -293,6 +399,21 @@ function darkStays({ Lb, w, h, Tc }, x, y, nx, ny, d) {
 }
 
 const RIDGE_W = 0.55;
+
+// Mép giữa hai tờ giấy sáng (trang vở nằm cạnh trang vở, tờ giấy đặt trên tờ giấy): không có vệt tối,
+// chỉ chênh sáng nhẹ (vài %), nhưng đều ở cả hai khoảng cách d và 2,5d (nét kẻ, chữ thì không đều).
+const PSTEP_W = 0.6;
+function paperStep({ Lb, w, h, Tc, ridgeMin }, x, y, nx, ny, d) {
+  const e = 2.5 * d;
+  const xa = x - nx * e, ya = y - ny * e, xb = x + nx * e, yb = y + ny * e;
+  if (Math.min(xa, xb, ya, yb) < 1 || Math.max(xa, xb) > w - 2 || Math.max(ya, yb) > h - 2) return 0;
+  const a1 = bilinear(Lb, w, h, x - nx * d, y - ny * d), b1 = bilinear(Lb, w, h, x + nx * d, y + ny * d);
+  if (Math.min(a1, b1) < ridgeMin) return 0;
+  const t = Math.max(3, Tc * 0.5), d1 = a1 - b1;
+  if (Math.abs(d1) < t) return 0;
+  const d2 = bilinear(Lb, w, h, xa, ya) - bilinear(Lb, w, h, xb, yb);
+  return d2 * Math.sign(d1) > t * 0.7 && Math.abs(d2) < Math.abs(d1) * 2 ? 1 : 0;
+}
 function ridgeAt({ Lb, Sb, w, h, ridgeMin }, x, y, nx, ny, d) {
   const e = 1.5 * d;
   const xa = x - nx * e, ya = y - ny * e, xb = x + nx * e, yb = y + ny * e;

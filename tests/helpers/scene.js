@@ -69,7 +69,7 @@ function paperAt(u, v, marks, notebook = false, spineW = 1) {
   return L;
 }
 
-export function renderScene({ W = 300, H = 400, bg = 'darkwood', seed = 1, shadow = false, finger = false, light = 0.25, noise = 6, notebook = false, spineW = 1, ...cam }) {
+export function renderScene({ W = 300, H = 400, bg = 'darkwood', seed = 1, shadow = false, finger = false, light = 0.25, noise = 6, notebook = false, spineW = 1, leftL = 244, ...cam }) {
   const R = rng(seed);
   const SS = 2, w2 = W * SS, h2 = H * SS;
   const quad = projectA4({ W, H, ...cam });
@@ -93,8 +93,8 @@ export function renderScene({ W = 300, H = 400, bg = 'darkwood', seed = 1, shado
       }
       else if (notebook && u >= -1 && u < 0 && v >= 0 && v <= 1) {
         // trang trái của vở (trống, có dòng kẻ), tối dần về phía gáy
-        let L = 244;
-        if (((v * 40) % 1) < 0.06) L = 205;
+        let L = leftL;
+        if (((v * 40) % 1) < 0.06) L = leftL - 39;
         L *= 1 - 0.2 * +notebook * Math.exp(u / (0.015 * spineW));
         if (u > -0.0025) L *= 1 - 0.28 * +notebook;
         col = [L, L * 0.97, L * 0.97];

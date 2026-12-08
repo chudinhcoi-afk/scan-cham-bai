@@ -38,6 +38,20 @@ test('vở mở đôi: lấy gáy vở làm mép, không lấy cả trang bên k
   assert.ok(ok >= n - 1, `chỉ ${ok}/${n} trang cắt đúng`);
 });
 
+test('vở mở đôi, gáy không có vệt tối (chỉ trang này sáng hơn trang kia): giữ trang có chữ', () => {
+  const R = rng(123);
+  let n = 0, ok = 0;
+  for (let k = 0; k < 40 && n < 20; k++) {
+    const cam = { tiltX: (R() - 0.5) * 0.4, tiltY: (R() - 0.5) * 0.3, rotZ: (R() - 0.5) * 0.4, fill: 0.38 + R() * 0.12, shiftX: 0.18 + R() * 0.08 };
+    const sc = renderScene({ bg: ['darkwood', 'lightdesk', 'gray'][k % 3], seed: 700 + k, notebook: 0.0001, leftL: 218, ...cam });
+    if (sc.quad.some(([x, y]) => x < 0 || y < 0 || x > sc.width - 1 || y > sc.height - 1)) continue;
+    n++;
+    const res = findDocument(sc);
+    if (res && errOf(res, sc) < 0.015) ok++;
+  }
+  assert.ok(ok >= n - 1, `chỉ ${ok}/${n} lấy đúng trang có chữ`);
+});
+
 test('ảnh không có tờ giấy (nền trơn) -> không đoán bừa', () => {
   const W = 300, H = 400, data = new Uint8ClampedArray(W * H * 4);
   const R = rng(3);
