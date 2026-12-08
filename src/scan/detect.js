@@ -21,15 +21,18 @@ export function findDocument(img) {
     sat[i] = Math.max(r, g, b) - Math.min(r, g, b);
   }
   const Lb = boxBlur(boxBlur(L, w, h), w, h);
+  const Sb = boxBlur(boxBlur(Float32Array.from(sat), w, h), w, h);
   const { gx, gy, mag } = sobel(Lb, w, h);
   const gMed = percentile(mag, 0.5);
   const ctx = {
-    Lb, gx, gy, mag, w, h,
+    Lb, Sb, gx, gy, mag, w, h,
     Tc: Math.max(4, gMed * 5), // chênh sáng tối thiểu giữa hai bên mép
     Te: Math.max(1.5, gMed * 2.5), // độ dốc tối thiểu của một điểm mép
     diag: Math.hypot(w, h),
   };
 
+  const pc = paperColor(data, Lb, w, h);
+  ctx.ridgeMin = pc[3] * 0.8; // gáy vở: hai bên phải sáng như giấy
   const quads = [];
   // 1) Ứng viên theo vùng
   const t = otsuF(Lb);
@@ -37,7 +40,6 @@ export function findDocument(img) {
     { m: maskOf(n, (i) => Lb[i] > t), pick: 'largest' }, // vùng sáng
     { m: maskOf(n, (i) => Lb[i] > t && sat[i] < 48), pick: 'largest' }, // sáng, ít màu
   ];
-  const pc = paperColor(data, Lb, w, h);
   const ring = borderColor(data, w, h);
   const sep = Math.hypot(pc[0] - ring[0], pc[1] - ring[1], pc[2] - ring[2]);
   for (const k of [0.45, 0.7]) {
@@ -135,7 +137,8 @@ function houghQuads(ctx) {
       .map((p) => { const l = { c: cosT[p.k], s: sinT[p.k], rho: p.rho, v: p.v }; profile(l, ctx); return l; });
     const byRun = all.slice().sort((a, b) => b.run - a.run).slice(0, 16);
     const byVotes = all.slice(0, 12);
-    return [...new Set([...byRun, ...byVotes])];
+    const byRidge = all.slice().sort((a, b) => b.rrun - a.rrun).slice(0, 4);
+    return [...new Set([...byRun, ...byVotes, ...byRidge])];
   };
   const H = pickLines(true), V = pickLines(false);
   // Viền ảnh cũng là ứng viên (giấy tràn ra ngoài khung)
@@ -172,24 +175,31 @@ function houghQuads(ctx) {
 }
 
 // Hồ sơ chênh sáng dọc một đường thẳng (mỗi 1px), cộng dồn để chấm cạnh bất kỳ trong O(1)
-function profile(l, { Lb, w, h, Tc, diag }) {
+function profile(l, ctx) {
+  const { Lb, w, h, Tc, diag } = ctx;
   const D = Math.ceil(diag);
   const d = Math.max(2.5, diag * 0.008);
   const n = 2 * D + 1;
-  const pos = new Uint16Array(n + 1), neg = new Uint16Array(n + 1), out = new Uint16Array(n + 1);
+  const pos = new Uint16Array(n + 1), neg = new Uint16Array(n + 1), out = new Uint16Array(n + 1), rid = new Uint16Array(n + 1);
+  const posF = new Uint16Array(n + 1), negF = new Uint16Array(n + 1); // như pos/neg nhưng phía tối vẫn tối ở xa
   const ox = l.rho * l.c, oy = l.rho * l.s, dx = -l.s, dy = l.c;
   const ok = (x, y) => x >= 1 && y >= 1 && x <= w - 2 && y <= h - 2;
-  let run = 0, best = 0, sign = 0, gap = 0;
+  let run = 0, best = 0, sign = 0, gap = 0, rrun = 0, rbest = 0, rgap = 0;
   for (let k = 0; k < n; k++) {
     const u = k - D, x = ox + dx * u, y = oy + dy * u;
     const xa = x - l.c * d, ya = y - l.s * d, xb = x + l.c * d, yb = y + l.s * d;
-    let p = 0, q = 0, o = 0;
+    let p = 0, q = 0, o = 0, r = 0, f = 0;
     if (!ok(xa, ya) || !ok(xb, yb)) o = 1;
     else {
       const diff = bilinear(Lb, w, h, xa, ya) - bilinear(Lb, w, h, xb, yb); // phía -n trừ phía +n
       if (diff > Tc) p = 1; else if (diff < -Tc) q = 1;
+      if (p || q) f = darkStays(ctx, x, y, l.c * (p ? 1 : -1), l.s * (p ? 1 : -1), d);
+      r = ridgeAt(ctx, x, y, l.c, l.s, d) > Tc ? 1 : 0;
     }
-    pos[k + 1] = pos[k] + p; neg[k + 1] = neg[k] + q; out[k + 1] = out[k] + o;
+    pos[k + 1] = pos[k] + p; neg[k + 1] = neg[k] + q; out[k + 1] = out[k] + o; rid[k + 1] = rid[k] + r;
+    posF[k + 1] = posF[k] + (p & f); negF[k + 1] = negF[k] + (q & f);
+    if (r) { rrun += 1 + rgap; rgap = 0; } else if (rrun && ++rgap > 3) { rrun = 0; rgap = 0; }
+    if (rrun > rbest) rbest = rrun;
     // dải chênh sáng cùng dấu dài nhất (cho phép hở 3px)
     const sg = p ? 1 : q ? -1 : 0;
     if (sg && sg === sign) { run += 1 + gap; gap = 0; }
@@ -197,7 +207,7 @@ function profile(l, { Lb, w, h, Tc, diag }) {
     else if (sign && ++gap > 3) { sign = 0; run = 0; gap = 0; }
     if (run > best) best = run;
   }
-  Object.assign(l, { D, pos, neg, out, ox, oy, dx, dy, run: best });
+  Object.assign(l, { D, pos, neg, out, rid, posF, negF, ox, oy, dx, dy, run: best, rrun: rbest });
 }
 
 function quickScore(q, lines, w, h) {
@@ -216,9 +226,10 @@ function quickScore(q, lines, w, h) {
     // phía ngoài là phía +n hay -n của đường thẳng
     const mx = (a[0] + b[0]) / 2 - cx, my = (a[1] + b[1]) / 2 - cy;
     const outwardPlus = mx * l.c + my * l.s > 0;
-    const P = l.pos[k1] - l.pos[k0], N = l.neg[k1] - l.neg[k0], O = l.out[k1] - l.out[k0];
-    const brighterInside = outwardPlus ? P : N, darkerInside = outwardPlus ? N : P;
-    const side = (Math.max(brighterInside, darkerInside * 0.7) + O * 0.45) / total;
+    const P = l.pos[k1] - l.pos[k0], N = l.neg[k1] - l.neg[k0], O = l.out[k1] - l.out[k0], Rd = l.rid[k1] - l.rid[k0];
+    const PF = l.posF[k1] - l.posF[k0], NF = l.negF[k1] - l.negF[k0];
+    const brighterInside = outwardPlus ? P : N, darkerInside = outwardPlus ? NF : PF;
+    const side = (Math.max(brighterInside, darkerInside * 0.7, Rd * RIDGE_W) + O * 0.45) / total;
     outAll += O / total;
     sum += side; min = Math.min(min, side);
   }
@@ -228,7 +239,8 @@ function quickScore(q, lines, w, h) {
 
 // Điểm của tứ giác: dọc mỗi cạnh, phía trong và phía ngoài chênh sáng rõ và đều (mép giấy thật);
 // dòng kẻ, khung bảng trong tờ giấy thì hai bên như nhau -> điểm thấp.
-function contrastScore(q, { Lb, w, h, Tc, diag }, N) {
+function contrastScore(q, ctx, N) {
+  const { Lb, w, h, Tc, diag } = ctx;
   const area = polyArea(q) / (w * h);
   if (area < 0.08 || area > 1.05) return 0;
   for (let k = 0; k < 4; k++) {
@@ -247,7 +259,7 @@ function contrastScore(q, { Lb, w, h, Tc, diag }, N) {
     const a = q[k], b = q[(k + 1) % 4];
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const nx = (b[1] - a[1]) / len, ny = -(b[0] - a[0]) / len; // pháp tuyến hướng ra ngoài
-    let pos = 0, neg = 0, cnt = 0, out = 0;
+    let pos = 0, neg = 0, cnt = 0, out = 0, rid = 0;
     for (let s = 0; s <= N; s++) {
       const t = 0.06 + 0.88 * (s / N);
       const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
@@ -255,9 +267,10 @@ function contrastScore(q, { Lb, w, h, Tc, diag }, N) {
       if (!inside(xo, yo) || !inside(xi, yi)) { out++; continue; }
       const diff = bilinear(Lb, w, h, xi, yi) - bilinear(Lb, w, h, xo, yo);
       cnt++;
-      if (diff > Tc) pos++; else if (diff < -Tc) neg++;
+      if (diff > Tc) pos++; else if (diff < -Tc && darkStays(ctx, x, y, -nx, -ny, d)) neg++;
+      if (ridgeAt(ctx, x, y, nx, ny, d) > Tc) rid++;
     }
-    const side = (Math.max(pos, neg * 0.7) + out * 0.45) / (cnt + out);
+    const side = (Math.max(pos, neg * 0.7, rid * RIDGE_W) + out * 0.45) / (cnt + out);
     sides.push(side);
     outAll += out / (cnt + out);
     sum += side; min = Math.min(min, side);
@@ -267,6 +280,37 @@ function contrastScore(q, { Lb, w, h, Tc, diag }, N) {
 }
 
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
+
+// Gáy vở / chỗ hai tờ giấy chồng mép: vệt tối mảnh, giấy sáng ở CẢ HAI bên (không có bậc sáng-tối).
+// Mép như vậy vẫn là mép trang (điểm thấp hơn mép thật một chút để dòng kẻ trong trang không lấn).
+// Phía tối (hướng (nx,ny) tính từ (x,y)) vẫn tối ở xa hơn (2,5d)? Sườn của một nét kẻ mảnh (đường lề,
+// dòng kẻ trong trang) thì đi xa lại sáng: không phải mép giấy tối hơn nền.
+function darkStays({ Lb, w, h, Tc }, x, y, nx, ny, d) {
+  const e = 2.5 * d, fx = x + nx * e, fy = y + ny * e;
+  if (fx < 1 || fy < 1 || fx > w - 2 || fy > h - 2) return 1;
+  const bright = bilinear(Lb, w, h, x - nx * d, y - ny * d);
+  return bilinear(Lb, w, h, fx, fy) < bright - Tc * 0.5 ? 1 : 0;
+}
+
+const RIDGE_W = 0.55;
+function ridgeAt({ Lb, Sb, w, h, ridgeMin }, x, y, nx, ny, d) {
+  const e = 1.5 * d;
+  const xa = x - nx * e, ya = y - ny * e, xb = x + nx * e, yb = y + ny * e;
+  if (Math.min(xa, xb, ya, yb) < 1 || Math.max(xa, xb) > w - 2 || Math.max(ya, yb) > h - 2) return 0;
+  const la = bilinear(Lb, w, h, xa, ya), lb = bilinear(Lb, w, h, xb, yb);
+  const sides = Math.min(la, lb);
+  if (sides < ridgeMin) return 0;
+  let mid = Infinity, mx = x, my = y;
+  for (const o of [-0.5, 0, 0.5]) {
+    const v = bilinear(Lb, w, h, x + nx * d * o, y + ny * d * o);
+    if (v < mid) { mid = v; mx = x + nx * d * o; my = y + ny * d * o; }
+  }
+  const depth = sides - mid;
+  // đường lề đỏ/hồng, nét bút màu: tối đi kèm đậm màu lên; bóng gáy vở thì không
+  const satRise = bilinear(Sb, w, h, mx, my) - (bilinear(Sb, w, h, xa, ya) + bilinear(Sb, w, h, xb, yb)) / 2;
+  if (satRise > depth * 0.5) return 0;
+  return depth;
+}
 
 function maskOf(n, f) {
   const m = new Uint8Array(n);

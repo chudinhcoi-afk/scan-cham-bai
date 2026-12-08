@@ -50,8 +50,15 @@ const BG = {
 };
 
 // Nội dung tờ giấy tại toạ độ trang (u,v) trong [0,1]
-function paperAt(u, v, marks) {
+function paperAt(u, v, marks, notebook = false, spineW = 1) {
   let L = 246;
+  if (notebook) {
+    // vở: dòng kẻ ngang đều, đường lề dọc, gáy vở tối dần ở mép trái trang
+    if (((v * 40) % 1) < 0.06 && u > 0.02) L = 205;
+    if (Math.abs(u - 0.09) < 0.003) L = 190;
+    L *= 1 - 0.16 * +notebook * Math.exp(-u / (0.012 * spineW));
+    if (u < 0.0025) L *= 1 - 0.28 * +notebook;
+  }
   if (v > 0.04 && v < 0.12 && u > 0.08 && u < 0.92 && (Math.abs(v - 0.04) < 0.002 || Math.abs(v - 0.12) < 0.002)) L = 40;
   const row = (v - 0.15) / 0.034;
   if (v > 0.15 && v < 0.95 && u > 0.08 && u < 0.92) {
@@ -62,7 +69,7 @@ function paperAt(u, v, marks) {
   return L;
 }
 
-export function renderScene({ W = 300, H = 400, bg = 'darkwood', seed = 1, shadow = false, finger = false, light = 0.25, noise = 6, ...cam }) {
+export function renderScene({ W = 300, H = 400, bg = 'darkwood', seed = 1, shadow = false, finger = false, light = 0.25, noise = 6, notebook = false, spineW = 1, ...cam }) {
   const R = rng(seed);
   const SS = 2, w2 = W * SS, h2 = H * SS;
   const quad = projectA4({ W, H, ...cam });
@@ -79,7 +86,19 @@ export function renderScene({ W = 300, H = 400, bg = 'darkwood', seed = 1, shado
       const z = g * x + hh * y + 1;
       const u = (a * x + b * y + c) / z, v = (d * x + e * y + f) / z;
       let col;
-      if (u >= 0 && u <= 1 && v >= 0 && v <= 1) { const L = paperAt(u, v, marks); col = [L, L * 0.99, L * 0.96]; }
+      if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+        const L = paperAt(u, v, marks, notebook, spineW);
+        col = [L, L * 0.97, L * 0.97];
+        if (notebook && Math.abs(u - 0.09) < 0.003) col = [L * 1.24, L * 0.74, L * 0.82]; // đường lề đỏ hồng
+      }
+      else if (notebook && u >= -1 && u < 0 && v >= 0 && v <= 1) {
+        // trang trái của vở (trống, có dòng kẻ), tối dần về phía gáy
+        let L = 244;
+        if (((v * 40) % 1) < 0.06) L = 205;
+        L *= 1 - 0.2 * +notebook * Math.exp(u / (0.015 * spineW));
+        if (u > -0.0025) L *= 1 - 0.28 * +notebook;
+        col = [L, L * 0.97, L * 0.97];
+      }
       else {
         col = bgf(x / SS, y / SS);
         // bóng mờ của tờ giấy trên mặt bàn (mép ngoài hơi tối)

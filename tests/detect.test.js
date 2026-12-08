@@ -21,6 +21,23 @@ test('tìm đúng 4 góc tờ giấy trên nhiều loại nền, chụp nghiêng
   }
 });
 
+test('vở mở đôi: lấy gáy vở làm mép, không lấy cả trang bên kia ra tới viền ảnh', () => {
+  const R = rng(99);
+  let n = 0, ok = 0;
+  for (let k = 0; k < 16; k++) {
+    const cam = { tiltX: (R() - 0.5) * 0.5, tiltY: (R() - 0.5) * 0.3, rotZ: (R() - 0.5) * 0.5, fill: 0.5 + R() * 0.2, shiftX: 0.08 + R() * 0.08 };
+    const sc = renderScene({ bg: k % 2 ? 'lightdesk' : 'darkwood', seed: 300 + k, notebook: true, shadow: R() < 0.3, ...cam });
+    if (sc.quad.some(([x, y]) => x < 0 || y < 0 || x > sc.width - 1 || y > sc.height - 1)) continue;
+    const res = findDocument(sc);
+    assert.ok(res, `#${k}: không tìm thấy`);
+    n++;
+    if (errOf(res, sc) < 0.015) ok++;
+    // lỗi thầy gặp: mép trái dính viền ảnh (lấy luôn trang bên trái)
+    assert.ok(Math.min(res.quad[0][0], res.quad[3][0]) > 0.05, `#${k}: mép trái dính viền ảnh`);
+  }
+  assert.ok(ok >= n - 1, `chỉ ${ok}/${n} trang cắt đúng`);
+});
+
 test('ảnh không có tờ giấy (nền trơn) -> không đoán bừa', () => {
   const W = 300, H = 400, data = new Uint8ClampedArray(W * H * 4);
   const R = rng(3);
