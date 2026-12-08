@@ -164,6 +164,8 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
   // Đèn flash (Android Chrome)
   try {
     const caps = track.getCapabilities?.() || {};
+    // Tự lấy nét liên tục (chữ luôn nét khi đưa máy lại gần/ra xa), máy hỗ trợ thì bật
+    if (caps.focusMode?.includes('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
     if (caps.torch) {
       let on = false;
       torchBtn.style.visibility = 'visible';
