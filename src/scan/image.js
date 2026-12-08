@@ -203,6 +203,16 @@ export const FILTERS = {
   bw: 'Đen trắng',
 };
 
+// Chế độ màu chọn trên màn hình chụp, áp cho mọi trang chụp/thêm sau đó (nhớ cho lần sau)
+const FILTER_KEY = 'scan.filter';
+export function getScanFilter() {
+  try { const v = localStorage.getItem(FILTER_KEY); if (v in FILTERS) return v; } catch {}
+  return 'magic';
+}
+export function setScanFilter(v) {
+  try { localStorage.setItem(FILTER_KEY, v); } catch {}
+}
+
 export function applyFilter(src, mode) {
   if (mode === 'color' || !mode) return src;
   const w = src.width, h = src.height;

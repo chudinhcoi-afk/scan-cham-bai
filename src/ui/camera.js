@@ -3,7 +3,7 @@
 // Máy không cho dùng camera trong trang web (chưa cấp quyền, không phải HTTPS...) thì
 // dùng máy ảnh của điện thoại, mỗi lần một tấm, sau mỗi tấm hỏi "Chụp trang tiếp?".
 import { h, toast, pickFiles } from './dom.js';
-import { canvasToBlob, makeCanvas, detectPaperQuad, blobToCanvas, alignToFrame, CAPTURE_SIDE } from '../scan/image.js';
+import { canvasToBlob, makeCanvas, detectPaperQuad, blobToCanvas, alignToFrame, CAPTURE_SIDE, getScanFilter, setScanFilter } from '../scan/image.js';
 
 // Màn hình chính bấm "Scan": tạo bài mới, sang màn Trang rồi mở camera ngay
 export const cameraRequest = { id: null };
@@ -98,6 +98,17 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
   const doneBtn = h('button', { class: 'cam-done' }, 'Xong');
   const torchBtn = h('button', { class: 'cam-icon', 'aria-label': 'Đèn', style: { visibility: 'hidden' } }, '💡');
 
+  // Chế độ màu cho các trang sắp chụp; hình xem trước đổi theo cho dễ hình dung
+  const MODES = [['magic', 'Làm sạch'], ['color', 'Màu'], ['gray', 'Xám'], ['bw', 'Đen trắng']];
+  const PREVIEW = { magic: 'contrast(1.15) brightness(1.08)', color: 'none', gray: 'grayscale(1) contrast(1.2) brightness(1.05)', bw: 'grayscale(1) contrast(2.2) brightness(1.1)' };
+  const modeBtns = MODES.map(([k, label]) => h('button', { class: 'cam-mode', 'data-mode': k, onclick: () => setMode(k) }, label));
+  const setMode = (k) => {
+    setScanFilter(k);
+    modeBtns.forEach((b) => b.classList.toggle('on', b.dataset.mode === k));
+    video.style.filter = PREVIEW[k];
+  };
+  setMode(getScanFilter());
+
   let busyShot = false;
   const draw = () => {
     const total = startCount + shot;
@@ -119,6 +130,7 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
       torchBtn),
     h('div', { class: 'cam-stage' }, video, guide, overlay, flash),
     h('div', { class: 'cam-hint' }, status),
+    h('div', { class: 'cam-modes', role: 'group', 'aria-label': 'Màu trang' }, modeBtns),
     h('div', { class: 'cam-bottom' },
       h('div', { class: 'cam-side' }, lastThumb, counter),
       shutter,

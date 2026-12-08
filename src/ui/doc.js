@@ -1,7 +1,7 @@
 // Một bản scan: các trang (chụp thêm, thêm ảnh, đổi thứ tự, chỉnh), tải PDF về hoặc gửi đi.
 import { h, mount, header, toast, busy, pickFiles } from './dom.js';
 import { get, put, uid, pagesOf } from '../db.js';
-import { blobToCanvas, detectPaperQuad, processPage, canvasToBlob, scaleCanvas, CAPTURE_SIDE, ORIGINAL_QUALITY, PAGE_QUALITY } from '../scan/image.js';
+import { blobToCanvas, detectPaperQuad, getScanFilter, processPage, canvasToBlob, scaleCanvas, CAPTURE_SIDE, ORIGINAL_QUALITY, PAGE_QUALITY } from '../scan/image.js';
 import { captureMany, cameraRequest } from './camera.js';
 import { pagesToPdf, download, safeFileName, offerFile } from '../render/pdf.js';
 
@@ -37,7 +37,7 @@ export async function addFiles(doc, files, onProgress, seq = null, hint = null) 
       id: uid(), projectId: doc.id, order: seq.next++,
       original: await canvasToBlob(c, 'image/jpeg', ORIGINAL_QUALITY), rotation: 0,
       corners: detectPaperQuad(c)?.quad || hint?.corners || FULL,
-      filter: 'magic', createdAt: Date.now(),
+      filter: getScanFilter(), createdAt: Date.now(),
     };
     c.width = c.height = 1;
     const pc = await processPage(pg);
