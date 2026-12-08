@@ -122,6 +122,9 @@ export async function renderDoc(id) {
     renderDoc(id);
   };
 
+  const urls = new Map();
+  const urlOf = (p) => urls.get(p.id) || urls.set(p.id, URL.createObjectURL(p.processed || p.thumb || p.original)).get(p.id);
+
   mount(h('div', { class: 'page' },
     header(doc.name, { back: '#/', actions: [h('button', { class: 'icon-btn', 'aria-label': 'Đổi tên', onclick: rename }, '✎')] }),
     h('main', { class: 'content' },
@@ -135,7 +138,7 @@ export async function renderDoc(id) {
       h('div', { class: 'result-list' }, pages.map((p, i) => {
         const edit = () => (location.hash = `#/p/${id}/page/${p.id}`);
         return h('figure', { class: 'result' },
-          h('img', { src: URL.createObjectURL(p.processed || p.thumb || p.original), loading: 'lazy', decoding: 'async', alt: `Trang ${i + 1}`, onclick: edit }),
+          h('img', { src: urlOf(p), loading: 'lazy', decoding: 'async', alt: `Trang ${i + 1}`, onclick: () => openViewer(pages, i, urlOf, id) }),
           h('figcaption', {},
             h('button', { class: 'mini', 'aria-label': 'Lên trước', onclick: () => move(i, -1), disabled: i === 0 }, '‹'),
             h('span', {}, `Trang ${i + 1}/${pages.length}`),
@@ -151,4 +154,63 @@ export async function renderDoc(id) {
     cameraRequest.id = null;
     openCamera(doc, pages.length);
   }
+}
+
+// Xem kết quả cỡ lớn (chỉ ảnh đã xử lý): chạm để phóng to/thu nhỏ, vuốt ngang hoặc ‹ › để sang trang.
+// Nút "Quay lại" của điện thoại đóng trình xem, không rời màn hình bản scan.
+function openViewer(pages, start, urlOf, docId) {
+  let i = start, zoom = false;
+  const img = h('img', { class: 'viewer-img', alt: '' });
+  const stage = h('div', { class: 'viewer-stage' }, img);
+  const label = h('span', {});
+  const prev = h('button', { class: 'viewer-nav', 'aria-label': 'Trang trước', onclick: () => go(-1) }, '‹');
+  const next = h('button', { class: 'viewer-nav', 'aria-label': 'Trang sau', onclick: () => go(1) }, '›');
+  const ui = h('div', { class: 'viewer' },
+    h('div', { class: 'viewer-top' },
+      h('button', { class: 'cam-icon', 'aria-label': 'Đóng', onclick: () => history.back() }, '×'),
+      label,
+      h('button', { class: 'viewer-edit', onclick: () => { cleanup(); location.replace(`#/p/${docId}/page/${pages[i].id}`); } }, '✎ Sửa')),
+    stage,
+    h('div', { class: 'viewer-bottom' }, prev, next));
+  const show = () => {
+    img.src = urlOf(pages[i]);
+    label.textContent = `Trang ${i + 1}/${pages.length}`;
+    prev.disabled = i === 0;
+    next.disabled = i === pages.length - 1;
+    setZoom(false);
+  };
+  const go = (d) => { const j = i + d; if (j >= 0 && j < pages.length) { i = j; show(); } };
+  const setZoom = (z, x = 0.5, y = 0.5) => {
+    zoom = z;
+    ui.classList.toggle('zoom', z);
+    if (z) requestAnimationFrame(() => {
+      stage.scrollLeft = x * stage.scrollWidth - stage.clientWidth / 2;
+      stage.scrollTop = y * stage.scrollHeight - stage.clientHeight / 2;
+    });
+  };
+  img.onclick = (e) => {
+    const r = img.getBoundingClientRect();
+    setZoom(!zoom, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+  };
+  let sx = 0, sy = 0;
+  stage.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  stage.addEventListener('touchend', (e) => {
+    if (zoom) return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+  });
+  const onKey = (e) => { if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1); else if (e.key === 'Escape') history.back(); };
+  const onPop = () => cleanup();
+  const cleanup = () => {
+    ui.remove();
+    document.body.classList.remove('no-scroll');
+    removeEventListener('popstate', onPop);
+    removeEventListener('keydown', onKey);
+  };
+  history.pushState({ viewer: true }, '');
+  addEventListener('popstate', onPop);
+  addEventListener('keydown', onKey);
+  document.body.append(ui);
+  document.body.classList.add('no-scroll');
+  show();
 }
