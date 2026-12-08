@@ -1,10 +1,8 @@
 // Lưu trữ cục bộ bằng IndexedDB: tải lại trang hay tắt trình duyệt không mất bài đã quét.
 // Kho dữ liệu:
-//   projects: một "bài" của một học sinh (các trang scan + kết quả chấm)
-//   pages:    từng trang scan (ảnh gốc + ảnh đã xử lý)
-//   exams:    đề / đáp án dùng chung cho nhiều bài
-//   sessions: kỳ kiểm tra của một lớp (file dài cả lớp, tách theo học sinh)
-//   kv:       cài đặt
+//   projects: một bản scan (tên, số trang)
+//   pages:    từng trang scan (ảnh gốc + ảnh đã nắn, làm sạch)
+//   exams, sessions, kv: của bản chấm bài cũ, giữ để không lỗi dữ liệu đã có
 
 const DB_NAME = 'scan-cham-bai';
 const DB_VERSION = 2;
@@ -63,27 +61,6 @@ export async function pagesOf(projectId) {
   const s = await store('pages');
   const list = await wrap(s.index('projectId').getAll(projectId));
   return list.sort((a, b) => a.order - b.order);
-}
-
-// Trang theo danh sách id (bài của một học sinh trong kỳ kiểm tra nằm chung kho trang của lớp)
-export async function pagesByIds(ids) {
-  const out = [];
-  for (const id of ids || []) {
-    const p = await get('pages', id);
-    if (p) out.push(p);
-  }
-  return out;
-}
-
-// Trang của một bài: bài lẻ thì theo projectId, bài trong kỳ kiểm tra thì theo pageIds
-export async function projectPages(project) {
-  return project.sessionId ? pagesByIds(project.pageIds) : pagesOf(project.id);
-}
-
-export async function deleteSession(id) {
-  for (const p of await all('projects')) if (p.sessionId === id) await del('projects', p.id);
-  for (const p of await pagesOf(id)) await del('pages', p.id);
-  await del('sessions', id);
 }
 
 export async function deleteProject(id) {

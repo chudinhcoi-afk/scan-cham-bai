@@ -6,10 +6,9 @@ import { blobToCanvas, rotateCanvas, detectPaper, processPage, canvasToBlob, FIL
 
 const FULL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
-// prefix: '#/p/<id>' (bài lẻ) hoặc '#/s/<id>' (trang trong file cả lớp)
-export async function renderCropper(projectId, pageId, prefix = `#/p/${projectId}`, backTab = 'pages') {
+export async function renderCropper(projectId, pageId, prefix = `#/p/${projectId}`) {
   const page = await get('pages', pageId);
-  if (!page) { location.hash = `${prefix}/${backTab}`; return; }
+  if (!page) { location.hash = prefix; return; }
   const all = await pagesOf(projectId);
   const idx = all.findIndex((p) => p.id === pageId);
 
@@ -110,17 +109,17 @@ export async function renderCropper(projectId, pageId, prefix = `#/p/${projectId
       await put('pages', pg);
     } finally { b.done(); }
     const next = all[idx + 1];
-    location.hash = goNext && next ? `${prefix}/page/${next.id}` : `${prefix}/${backTab}`;
+    location.hash = goNext && next ? `${prefix}/page/${next.id}` : prefix;
   };
 
   mount(h('div', { class: 'page' },
     header(`Trang ${idx + 1}/${all.length}`, {
-      back: `${prefix}/${backTab}`,
+      back: prefix,
       actions: [h('button', { class: 'icon-btn danger', 'aria-label': 'Xoá trang', onclick: async () => {
         if (!confirm('Xoá trang này?')) return;
         await del('pages', pageId);
         toast('Đã xoá trang');
-        location.hash = `${prefix}/${backTab}`;
+        location.hash = prefix;
       } }, '🗑')],
     }),
     h('main', { class: 'content crop' },

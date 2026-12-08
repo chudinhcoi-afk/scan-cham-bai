@@ -1,29 +1,5 @@
-// Ghép các canvas thành một file PDF (mỗi canvas một trang, giữ đúng tỉ lệ).
+// Ghép các trang đã scan thành một file PDF; tải về hoặc chia sẻ.
 import { jsPDF } from 'jspdf';
-
-// PDF thêm từng trang một: file cả lớp hàng trăm trang không phải giữ mọi ảnh trong bộ nhớ.
-export function createPdf({ quality = 0.82 } = {}) {
-  let doc = null, count = 0;
-  return {
-    // free: xoá ảnh của canvas sau khi thêm (chỉ dùng cho canvas tạm, không phải ảnh đang lưu đệm)
-    add(c, free = false) {
-      const w = 595.28; // bề ngang A4 (pt)
-      const h = (c.height / c.width) * w;
-      const orient = h >= w ? 'portrait' : 'landscape';
-      if (!doc) doc = new jsPDF({ unit: 'pt', format: [w, h], orientation: orient, compress: true });
-      else doc.addPage([w, h], orient);
-      doc.addImage(c.toDataURL('image/jpeg', quality), 'JPEG', 0, 0, w, h, undefined, 'FAST');
-      count++;
-      if (free) c.width = c.height = 1;
-    },
-    get count() { return count; },
-    blob(title) {
-      if (!doc) throw new Error('Không có trang nào để xuất');
-      if (title) doc.setProperties({ title });
-      return doc.output('blob');
-    },
-  };
-}
 
 // Kích thước ảnh JPEG đọc từ phần đầu file (khung SOF), không cần giải nén ảnh
 export function jpegSize(bytes) {
@@ -74,12 +50,6 @@ export async function pagesToPdf(pages, { title, onPage, toCanvas } = {}) {
   return doc.output('blob');
 }
 
-export function canvasesToPdf(canvases, { quality = 0.82, title } = {}) {
-  const pdf = createPdf({ quality });
-  for (const c of canvases) pdf.add(c);
-  return pdf.blob(title);
-}
-
 export function safeFileName(s) {
   return String(s || 'bai')
     .normalize('NFC')
@@ -100,17 +70,6 @@ export function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-// Chia sẻ qua bảng chia sẻ của điện thoại (Zalo, Messenger, ChatGPT, Gemini, Claude app...)
-export async function shareFiles(files, text) {
-  const data = { files };
-  if (text) data.text = text;
-  if (navigator.canShare?.(data)) {
-    await navigator.share(data);
-    return true;
-  }
-  return false;
-}
-
 // Điện thoại chỉ cho mở bảng chia sẻ ngay trong một lần chạm. Tạo file xong (mất vài giây)
 // thì hiện nút "Chia sẻ" để thầy/cô chạm lần nữa, kèm nút "Tải về" dự phòng.
 export function offerFile(file, { title = 'File đã sẵn sàng', hint } = {}) {
@@ -123,7 +82,7 @@ export function offerFile(file, { title = 'File đã sẵn sàng', hint } = {}) 
     <div class="modal-body"><p class="small muted file-name"></p><p class="small muted hint"></p><div class="row wrap"></div></div>`;
   box.querySelector('strong').textContent = title;
   box.querySelector('.file-name').textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} MB`;
-  box.querySelector('.hint').textContent = hint || (canShare ? 'Chọn Zalo, Messenger, ChatGPT, Gemini, Claude, Drive... trong bảng chia sẻ.' : 'Trình duyệt này không mở được bảng chia sẻ (cần HTTPS) — hãy tải file về.');
+  box.querySelector('.hint').textContent = hint || (canShare ? 'Chọn Zalo, Messenger, Gmail, Drive... trong bảng chia sẻ.' : 'Trình duyệt này không mở được bảng chia sẻ (cần HTTPS) — hãy tải file về.');
   const close = () => bg.remove();
   box.querySelector('.icon-btn').onclick = close;
   bg.onclick = (e) => e.target === bg && close();

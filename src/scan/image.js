@@ -330,40 +330,6 @@ function adaptiveThreshold(d, w, h) {
   }
 }
 
-// Ảnh gửi cho AI: thu nhỏ + đóng dấu số trang ở góc để AI báo đúng trang.
-// Ảnh gửi AI: Claude đời mới / ChatGPT / Gemini đọc được ảnh tới ~2300px (A4 ≈ 3,7 MP);
-// "Tiết kiệm" 1568px tốn ít token hơn khoảng 3 lần.
-export const AI_SIDE = { value: 2300 };
-export function stampForAI(canvas, label, maxSide = AI_SIDE.value) {
-  const c0 = scaleCanvas(canvas, maxSide);
-  const band = Math.round(Math.max(28, c0.width * 0.035));
-  const c = makeCanvas(c0.width, c0.height + band);
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, c.width, c.height);
-  ctx.drawImage(c0, 0, band);
-  ctx.fillStyle = '#1565c0';
-  ctx.font = `bold ${Math.round(band * 0.7)}px system-ui, sans-serif`;
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, band * 0.3, band / 2);
-  return { canvas: c, offsetY: band };
-}
-
-export async function canvasToBase64(canvas, quality = 0.85) {
-  const blob = await canvasToBlob(canvas, 'image/jpeg', quality);
-  return blobToBase64(blob);
-}
-
-export function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result).split(',')[1]);
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(blob);
-  });
-}
-
-// Xử lý đầy đủ một trang theo thông số đã lưu
 export async function processPage(page) {
   let c = await blobToCanvas(page.original, CAPTURE_SIDE);
   c = rotateCanvas(c, page.rotation || 0);
