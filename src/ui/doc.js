@@ -156,49 +156,121 @@ export async function renderDoc(id) {
   }
 }
 
-// Xem kết quả cỡ lớn (chỉ ảnh đã xử lý): chạm để phóng to/thu nhỏ, vuốt ngang hoặc ‹ › để sang trang.
+// Xem kết quả cỡ lớn (chỉ ảnh đã xử lý) để kiểm tra chất lượng: hai ngón để phóng to/thu nhỏ,
+// chạm hai lần để phóng to nhanh, kéo để di chuyển; chưa phóng to thì vuốt ngang hoặc ‹ › để sang trang.
 // Nút "Quay lại" của điện thoại đóng trình xem, không rời màn hình bản scan.
 function openViewer(pages, start, urlOf, docId) {
-  let i = start, zoom = false;
-  const img = h('img', { class: 'viewer-img', alt: '' });
+  let i = start;
+  let s = 1, tx = 0, ty = 0; // phóng to, dịch (px, tính từ tâm khung xem)
+  const img = h('img', { class: 'viewer-img', alt: '', draggable: false });
   const stage = h('div', { class: 'viewer-stage' }, img);
   const label = h('span', {});
+  const zoomLabel = h('small', { class: 'viewer-zoom' });
   const prev = h('button', { class: 'viewer-nav', 'aria-label': 'Trang trước', onclick: () => go(-1) }, '‹');
   const next = h('button', { class: 'viewer-nav', 'aria-label': 'Trang sau', onclick: () => go(1) }, '›');
   const ui = h('div', { class: 'viewer' },
     h('div', { class: 'viewer-top' },
       h('button', { class: 'cam-icon', 'aria-label': 'Đóng', onclick: () => history.back() }, '×'),
-      label,
+      h('div', { class: 'viewer-title' }, label, zoomLabel),
       h('button', { class: 'viewer-edit', onclick: () => { cleanup(); location.replace(`#/p/${docId}/page/${pages[i].id}`); } }, '✎ Sửa')),
     stage,
-    h('div', { class: 'viewer-bottom' }, prev, next));
+    h('div', { class: 'viewer-bottom' },
+      prev,
+      h('button', { class: 'viewer-nav wide', onclick: () => zoomAt(s > 1.05 ? 1 : 3, 0, 0) }, '🔍'),
+      next));
+
+  const apply = () => {
+    // giữ ảnh phủ khung xem, không kéo ra ngoài
+    const r = stage.getBoundingClientRect();
+    const iw = img.offsetWidth * s, ih = img.offsetHeight * s;
+    const mx = Math.max(0, (iw - r.width) / 2), my = Math.max(0, (ih - r.height) / 2);
+    tx = Math.min(mx, Math.max(-mx, tx));
+    ty = Math.min(my, Math.max(-my, ty));
+    img.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
+    zoomLabel.textContent = s > 1.05 ? `${Math.round(s * 100)}%` : '';
+    ui.classList.toggle('zoomed', s > 1.05);
+  };
+  // phóng to đến mức ns, giữ yên điểm (fx, fy) (tính từ tâm khung xem)
+  const zoomAt = (ns, fx, fy) => {
+    ns = Math.min(8, Math.max(1, ns));
+    tx = fx - (ns / s) * (fx - tx);
+    ty = fy - (ns / s) * (fy - ty);
+    s = ns;
+    if (s === 1) tx = ty = 0;
+    apply();
+  };
   const show = () => {
     img.src = urlOf(pages[i]);
     label.textContent = `Trang ${i + 1}/${pages.length}`;
     prev.disabled = i === 0;
     next.disabled = i === pages.length - 1;
-    setZoom(false);
+    s = 1; tx = ty = 0; apply();
   };
   const go = (d) => { const j = i + d; if (j >= 0 && j < pages.length) { i = j; show(); } };
-  const setZoom = (z, x = 0.5, y = 0.5) => {
-    zoom = z;
-    ui.classList.toggle('zoom', z);
-    if (z) requestAnimationFrame(() => {
-      stage.scrollLeft = x * stage.scrollWidth - stage.clientWidth / 2;
-      stage.scrollTop = y * stage.scrollHeight - stage.clientHeight / 2;
-    });
+
+  // Cảm ứng: 1 ngón kéo/vuốt, 2 ngón phóng to, chạm 2 lần phóng to nhanh
+  const pts = new Map();
+  let gesture = null, lastTap = 0, lastTapPos = null;
+  const center = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2]; };
+  const startGesture = () => {
+    const p = [...pts.values()];
+    if (p.length >= 2) {
+      const [a, b] = p;
+      gesture = { pinch: true, d0: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, m0: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], s0: s, t0: [tx, ty] };
+    } else if (p.length === 1) {
+      gesture = { pinch: false, p0: p[0], t0: [tx, ty], moved: 0, time: Date.now() };
+    } else gesture = null;
   };
-  img.onclick = (e) => {
-    const r = img.getBoundingClientRect();
-    setZoom(!zoom, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
-  };
-  let sx = 0, sy = 0;
-  stage.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
-  stage.addEventListener('touchend', (e) => {
-    if (zoom) return;
-    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+  stage.addEventListener('pointerdown', (e) => {
+    try { stage.setPointerCapture(e.pointerId); } catch {}
+    pts.set(e.pointerId, center(e));
+    startGesture();
   });
+  stage.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId) || !gesture) return;
+    pts.set(e.pointerId, center(e));
+    const p = [...pts.values()];
+    if (gesture.pinch && p.length >= 2) {
+      const [a, b] = p;
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const ns = Math.min(8, Math.max(1, gesture.s0 * d / gesture.d0));
+      // điểm ảnh nằm dưới tâm hai ngón lúc đầu đi theo tâm hai ngón
+      tx = m[0] - (ns / gesture.s0) * (gesture.m0[0] - gesture.t0[0]);
+      ty = m[1] - (ns / gesture.s0) * (gesture.m0[1] - gesture.t0[1]);
+      s = ns;
+      apply();
+    } else if (!gesture.pinch) {
+      const dx = p[0][0] - gesture.p0[0], dy = p[0][1] - gesture.p0[1];
+      gesture.moved = Math.max(gesture.moved, Math.hypot(dx, dy));
+      if (s > 1.05) { tx = gesture.t0[0] + dx; ty = gesture.t0[1] + dy; apply(); }
+    }
+  });
+  const end = (e) => {
+    if (!pts.has(e.pointerId)) return;
+    const pos = pts.get(e.pointerId);
+    const g = gesture;
+    pts.delete(e.pointerId);
+    if (g && !g.pinch && pts.size === 0) {
+      const dx = pos[0] - g.p0[0], dy = pos[1] - g.p0[1];
+      if (s <= 1.05 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+      else if (g.moved < 10 && Date.now() - g.time < 300) {
+        // chạm hai lần: phóng to 3 lần tại chỗ chạm / thu về
+        if (Date.now() - lastTap < 350 && lastTapPos && Math.hypot(pos[0] - lastTapPos[0], pos[1] - lastTapPos[1]) < 40) {
+          zoomAt(s > 1.05 ? 1 : 3, pos[0], pos[1]);
+          lastTap = 0;
+        } else { lastTap = Date.now(); lastTapPos = pos; }
+      }
+    }
+    if (s < 1.02) { s = 1; tx = ty = 0; apply(); }
+    startGesture();
+  };
+  stage.addEventListener('pointerup', end);
+  stage.addEventListener('pointercancel', end);
+  // máy tính: lăn chuột để phóng to
+  stage.addEventListener('wheel', (e) => { e.preventDefault(); const [fx, fy] = center(e); zoomAt(s * Math.exp(-e.deltaY * 0.002), fx, fy); }, { passive: false });
+  img.addEventListener('load', apply);
+
   const onKey = (e) => { if (e.key === 'ArrowLeft') go(-1); else if (e.key === 'ArrowRight') go(1); else if (e.key === 'Escape') history.back(); };
   const onPop = () => cleanup();
   const cleanup = () => {
@@ -206,10 +278,12 @@ function openViewer(pages, start, urlOf, docId) {
     document.body.classList.remove('no-scroll');
     removeEventListener('popstate', onPop);
     removeEventListener('keydown', onKey);
+    removeEventListener('resize', apply);
   };
   history.pushState({ viewer: true }, '');
   addEventListener('popstate', onPop);
   addEventListener('keydown', onKey);
+  addEventListener('resize', apply);
   document.body.append(ui);
   document.body.classList.add('no-scroll');
   show();

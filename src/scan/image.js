@@ -224,8 +224,10 @@ export function applyFilter(src, mode) {
   if (mode === 'magic' || mode === 'gray') {
     cleanDocument(d, background(src), mode === 'gray');
     sharpen(d, w, h, 0.8);
+    clearBorder(d, w, h);
   } else if (mode === 'bw') {
     adaptiveThreshold(d, w, h);
+    clearBorder(d, w, h);
   }
   ctx.putImageData(img, 0, 0);
   return out;
@@ -272,6 +274,32 @@ function cleanDocument(d, bg, gray) {
     d[i] = L2 + (r - L) * k;
     d[i + 1] = L2 + (g - L) * k;
     d[i + 2] = L2 + (b - L) * k;
+  }
+}
+
+// Dải tối dính mép trang (mặt bàn, bóng, mép giấy lệch vài px) -> trắng.
+// Chỉ xoá vùng tối nối liền với mép ảnh và nằm trong dải sát mép (4%): chữ trong trang không bị đụng.
+function clearBorder(d, w, h) {
+  const B = Math.max(4, Math.round(Math.min(w, h) * 0.04));
+  const inBand = (x, y) => x < B || y < B || x >= w - B || y >= h - B;
+  const dark = (p) => d[p * 4] * 0.299 + d[p * 4 + 1] * 0.587 + d[p * 4 + 2] * 0.114 < 170;
+  const seen = new Uint8Array(w * h);
+  const stack = [];
+  const push = (x, y) => {
+    if (x < 0 || y < 0 || x >= w || y >= h || !inBand(x, y)) return;
+    const p = y * w + x;
+    if (seen[p] || !dark(p)) return;
+    seen[p] = 1;
+    stack.push(p);
+  };
+  for (let x = 0; x < w; x++) { push(x, 0); push(x, h - 1); }
+  for (let y = 0; y < h; y++) { push(0, y); push(w - 1, y); }
+  while (stack.length) {
+    const p = stack.pop();
+    const i = p * 4;
+    d[i] = d[i + 1] = d[i + 2] = 255;
+    const x = p % w, y = (p - x) / w;
+    push(x + 1, y); push(x - 1, y); push(x, y + 1); push(x, y - 1);
   }
 }
 
