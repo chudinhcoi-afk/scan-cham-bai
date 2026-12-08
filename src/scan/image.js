@@ -12,10 +12,14 @@ export const PAGE_SIDE = 2339;
 export const ORIGINAL_QUALITY = 0.88;
 export const PAGE_QUALITY = 0.82;
 
+// Chạy được cả trong luồng phụ (Worker, không có document): dùng OffscreenCanvas
+const HAS_DOM = typeof document !== 'undefined';
 export function makeCanvas(w, h) {
+  const W = Math.max(1, Math.round(w)), H = Math.max(1, Math.round(h));
+  if (!HAS_DOM) return new OffscreenCanvas(W, H);
   const c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(w));
-  c.height = Math.max(1, Math.round(h));
+  c.width = W;
+  c.height = H;
   return c;
 }
 
@@ -23,6 +27,7 @@ async function decode(blob) {
   try {
     return await createImageBitmap(blob, { imageOrientation: 'from-image' });
   } catch {
+    if (!HAS_DOM) throw new Error('Không đọc được ảnh');
     // Dự phòng cho trình duyệt cũ: <img> cũng tự xoay theo EXIF
     const url = URL.createObjectURL(blob);
     try {
@@ -49,6 +54,7 @@ export async function blobToCanvas(blob, maxSide = MAX_SIDE) {
 }
 
 export function canvasToBlob(canvas, type = 'image/jpeg', quality = 0.88) {
+  if (canvas.convertToBlob) return canvas.convertToBlob({ type, quality });
   return new Promise((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Không xuất được ảnh'))), type, quality)
   );
@@ -102,7 +108,8 @@ export function detectPaperQuad(source, side = DETECT_SIDE) {
   const sw = source.videoWidth || source.width, sh = source.videoHeight || source.height;
   if (!sw || !sh) return null;
   const k = Math.min(1, side / Math.max(sw, sh));
-  const small = source instanceof HTMLCanvasElement && k < 1 ? scaleCanvas(source, side) : (() => {
+  const isCanvas = (HAS_DOM && source instanceof HTMLCanvasElement) || (typeof OffscreenCanvas !== 'undefined' && source instanceof OffscreenCanvas);
+  const small = isCanvas && k < 1 ? scaleCanvas(source, side) : (() => {
     const c = makeCanvas(sw * k, sh * k);
     const ctx = c.getContext('2d', { willReadFrequently: true });
     ctx.imageSmoothingQuality = 'high';
@@ -149,7 +156,46 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 // corners: chuẩn hoá [0..1] trên ảnh nguồn
 // Nắn ở đúng độ phân giải tờ giấy trong ảnh (không thu nhỏ khi lấy mẫu -> không răng cưa),
 // rồi thu nhỏ chất lượng cao về maxSide.
-export function warp(src, corners, maxSide = PAGE_SIDE) {
+// Nắn bằng card đồ hoạ: chia trang thành lưới ô nhỏ, mỗi ô vẽ ảnh nguồn bằng một phép biến đổi
+// affine (trong ô nhỏ phối cảnh gần như affine, sai < 0,5px). Nhanh hơn nhiều lần so với tính từng điểm.
+function warpMesh(src, Hm, ow, oh) {
+  const [a, b, c, d, e, f, g, h] = Hm;
+  const map = (u, v) => { const z = g * u + h * v + 1; return [(a * u + b * v + c) / z, (d * u + e * v + f) / z]; };
+  const out = makeCanvas(ow, oh);
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, ow, oh);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  const cell = 48;
+  const nx = Math.ceil(ow / cell), ny = Math.ceil(oh / cell);
+  for (let j = 0; j < ny; j++) {
+    const v0 = j * cell, v1 = Math.min(oh, v0 + cell);
+    for (let i = 0; i < nx; i++) {
+      const u0 = i * cell, u1 = Math.min(ow, u0 + cell);
+      // affine khớp 4 góc ô (bình phương nhỏ nhất ~ trung bình): đích (u,v) -> nguồn (x,y)
+      const p00 = map(u0, v0), p10 = map(u1, v0), p01 = map(u0, v1), p11 = map(u1, v1);
+      const du = u1 - u0, dv = v1 - v0;
+      const ax = ((p10[0] - p00[0]) + (p11[0] - p01[0])) / (2 * du), ay = ((p10[1] - p00[1]) + (p11[1] - p01[1])) / (2 * du);
+      const bx = ((p01[0] - p00[0]) + (p11[0] - p10[0])) / (2 * dv), by = ((p01[1] - p00[1]) + (p11[1] - p10[1])) / (2 * dv);
+      const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2, pc = map(cu, cv);
+      // nguồn = A·(đích - tâm) + pc; cần đích = A⁻¹·(nguồn - pc) + tâm
+      const det = ax * by - bx * ay;
+      if (Math.abs(det) < 1e-12) continue;
+      const ia = by / det, ib = -bx / det, ic = -ay / det, id = ax / det;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(u0, v0, du, dv);
+      ctx.clip();
+      ctx.setTransform(ia, ic, ib, id, cu - ia * pc[0] - ib * pc[1], cv - ic * pc[0] - id * pc[1]);
+      ctx.drawImage(src, 0, 0);
+      ctx.restore();
+    }
+  }
+  return out;
+}
+
+export function warp(src, corners, maxSide = PAGE_SIDE, scaled = false) {
   const W = src.width, H = src.height;
   const P = corners.map(([x, y]) => [x * (W - 1), y * (H - 1)]);
   const isFull = corners.every(([x, y], i) => {
@@ -164,10 +210,21 @@ export function warp(src, corners, maxSide = PAGE_SIDE) {
   const ratio = pageAspect(P, W, H);
   const side = Math.max(ow, oh * ratio);
   ow = side; oh = side / ratio;
-  const k = Math.min(1, CAPTURE_SIDE / Math.max(ow, oh));
+  // Nắn thẳng ra đúng cỡ trang cuối cùng (khỏi nắn cỡ lớn rồi thu nhỏ lại)
+  const k = Math.min(1, maxSide / Math.max(ow, oh));
+  if (k < 0.6) {
+    // thu nhỏ rất nhiều: thu ảnh nguồn trước cho mịn (lấy mẫu trực tiếp sẽ bị răng cưa)
+    const s2 = scaleCanvas(src, Math.max(W, H) * k * 1.3);
+    return warp(s2, corners, maxSide, s2 !== src);
+  }
   ow = Math.round(ow * k); oh = Math.round(oh * k);
   const Hm = homography([[0, 0], [ow - 1, 0], [ow - 1, oh - 1], [0, oh - 1]], P);
-  const sd = src.getContext('2d').getImageData(0, 0, W, H).data;
+  if (!warp.cpu) {
+    const out = warpMesh(src, Hm, ow, oh);
+    if (scaled) src.width = src.height = 1;
+    return out;
+  }
+  const sd = src.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
   const out = makeCanvas(ow, oh);
   const octx = out.getContext('2d');
   const img = octx.createImageData(ow, oh);
@@ -192,7 +249,8 @@ export function warp(src, corners, maxSide = PAGE_SIDE) {
     }
   }
   octx.putImageData(img, 0, 0);
-  return scaleCanvas(out, maxSide);
+  if (scaled) src.width = src.height = 1;
+  return out;
 }
 
 // ---------- Bộ lọc ----------
@@ -386,8 +444,12 @@ function adaptiveThreshold(d, w, h) {
 }
 
 export async function processPage(page) {
-  let c = await blobToCanvas(page.original, CAPTURE_SIDE);
-  c = rotateCanvas(c, page.rotation || 0);
+  return processCanvas(await blobToCanvas(page.original, CAPTURE_SIDE), page);
+}
+
+// Như processPage nhưng dùng ảnh gốc đã có sẵn trên canvas (khỏi giải mã lại JPEG)
+export function processCanvas(src, page) {
+  let c = rotateCanvas(src, page.rotation || 0);
   c = warp(c, page.corners || [[0, 0], [1, 0], [1, 1], [0, 1]]);
   c = applyFilter(c, page.filter || 'magic');
   return c;
@@ -439,4 +501,29 @@ export function alignToFrame(photo, frame) {
   out.getContext('2d').drawImage(rot, cr.x, cr.y, cr.w, cr.h, 0, 0, out.width, out.height);
   if (rot !== photo) rot.width = rot.height = 1;
   return out;
+}
+
+// ---------- Một trang mới: ảnh gốc, góc tờ giấy, trang đã xử lý, ảnh nhỏ ----------
+// Dùng chung cho luồng chính và luồng phụ (worker). c: canvas ảnh gốc (sẽ bị giải phóng).
+export async function buildPage(c, { hintCorners = null, filter = 'magic' } = {}) {
+  const original = await canvasToBlob(c, 'image/jpeg', ORIGINAL_QUALITY);
+  const corners = detectPaperQuad(c)?.quad || hintCorners || [[0, 0], [1, 0], [1, 1], [0, 1]];
+  const pc = processCanvas(c, { rotation: 0, corners, filter });
+  if (pc !== c) c.width = c.height = 1;
+  const processed = await canvasToBlob(pc, 'image/jpeg', PAGE_QUALITY);
+  const thumb = await canvasToBlob(scaleCanvas(pc, 360), 'image/jpeg', 0.7);
+  pc.width = pc.height = 1;
+  return { original, corners, processed, thumb };
+}
+
+// Ảnh (Blob) hoặc ảnh đã giải mã (ImageBitmap / canvas) -> canvas cạnh dài tối đa CAPTURE_SIDE
+export async function toWorkCanvas(src) {
+  if (src instanceof Blob) return blobToCanvas(src, CAPTURE_SIDE);
+  const w = src.width, h = src.height, k = Math.min(1, CAPTURE_SIDE / Math.max(w, h));
+  const c = makeCanvas(w * k, h * k);
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, 0, 0, c.width, c.height);
+  if (src.close) src.close(); else src.width = src.height = 1;
+  return c;
 }

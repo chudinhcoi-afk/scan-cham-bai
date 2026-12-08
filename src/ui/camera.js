@@ -3,7 +3,7 @@
 // Máy không cho dùng camera trong trang web (chưa cấp quyền, không phải HTTPS...) thì
 // dùng máy ảnh của điện thoại, mỗi lần một tấm, sau mỗi tấm hỏi "Chụp trang tiếp?".
 import { h, toast, pickFiles } from './dom.js';
-import { canvasToBlob, makeCanvas, detectPaperQuad, blobToCanvas, alignToFrame, CAPTURE_SIDE, getScanFilter, setScanFilter } from '../scan/image.js';
+import { canvasToBlob, makeCanvas, scaleCanvas, detectPaperQuad, blobToCanvas, alignToFrame, CAPTURE_SIDE, getScanFilter, setScanFilter } from '../scan/image.js';
 
 // Màn hình chính bấm "Scan": tạo bài mới, sang màn Trang rồi mở camera ngay
 export const cameraRequest = { id: null };
@@ -98,14 +98,12 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
   const doneBtn = h('button', { class: 'cam-done' }, 'Xong');
   const torchBtn = h('button', { class: 'cam-icon', 'aria-label': 'Đèn', style: { visibility: 'hidden' } }, '💡');
 
-  // Chế độ màu cho các trang sắp chụp; hình xem trước đổi theo cho dễ hình dung
+  // Chế độ màu cho các trang sắp chụp (hình xem trước giữ nguyên: lọc màu trên video tốn card đồ hoạ, làm chậm xử lý)
   const MODES = [['magic', 'Làm sạch'], ['color', 'Màu'], ['gray', 'Xám'], ['bw', 'Đen trắng']];
-  const PREVIEW = { magic: 'contrast(1.15) brightness(1.08)', color: 'none', gray: 'grayscale(1) contrast(1.2) brightness(1.05)', bw: 'grayscale(1) contrast(2.2) brightness(1.1)' };
   const modeBtns = MODES.map(([k, label]) => h('button', { class: 'cam-mode', 'data-mode': k, onclick: () => setMode(k) }, label));
   const setMode = (k) => {
     setScanFilter(k);
     modeBtns.forEach((b) => b.classList.toggle('on', b.dataset.mode === k));
-    video.style.filter = PREVIEW[k];
   };
   setMode(getScanFilter());
 
@@ -208,10 +206,8 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
         if (aligned && aligned.width * aligned.height > w * hgt * 1.2) out = aligned;
       } catch (e) { console.warn('takePhoto:', e); }
     }
-    const blob = await canvasToBlob(out, 'image/jpeg', 0.92);
-    if (out !== frame) out.width = out.height = 1;
-    frame.width = frame.height = 1;
-    return { blob, corners };
+    if (out !== frame) frame.width = frame.height = 1;
+    return { canvas: out, corners };
   };
 
   shutter.onclick = async () => {
@@ -221,13 +217,11 @@ async function openLiveCamera({ title, startCount, onCapture, onDone }) {
     flash.classList.remove('on'); void flash.offsetWidth; flash.classList.add('on');
     navigator.vibrate?.(30);
     try {
-      const { blob, corners } = await grabFrame();
+      const { canvas, corners } = await grabFrame();
       shot++;
-      const n = startCount + shot;
       if (lastThumb.src) URL.revokeObjectURL(lastThumb.src);
-      lastThumb.src = URL.createObjectURL(blob);
-      const file = new File([blob], `trang-${n}.jpg`, { type: 'image/jpeg' });
-      queue = queue.then(() => onCapture(file, { corners })).then(() => { done++; draw(); }, (e) => { failed++; toast('Lỗi xử lý trang: ' + e.message, 'error'); draw(); });
+      lastThumb.src = URL.createObjectURL(await canvasToBlob(scaleCanvas(canvas, 160), 'image/jpeg', 0.7));
+      queue = queue.then(() => onCapture(canvas, { corners })).then(() => { done++; draw(); }, (e) => { failed++; toast('Lỗi xử lý trang: ' + e.message, 'error'); draw(); });
       draw();
     } catch (e) {
       toast('Không chụp được: ' + e.message, 'error');

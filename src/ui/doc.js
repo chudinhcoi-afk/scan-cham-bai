@@ -1,11 +1,11 @@
 // Một bản scan: các trang (chụp thêm, thêm ảnh, đổi thứ tự, chỉnh), tải PDF về hoặc gửi đi.
 import { h, mount, header, toast, busy, pickFiles } from './dom.js';
 import { get, put, uid, pagesOf } from '../db.js';
-import { blobToCanvas, detectPaperQuad, getScanFilter, processPage, canvasToBlob, scaleCanvas, CAPTURE_SIDE, ORIGINAL_QUALITY, PAGE_QUALITY } from '../scan/image.js';
+import { getScanFilter, processPage } from '../scan/image.js';
 import { captureMany, cameraRequest } from './camera.js';
+import { makePage } from '../scan/pipeline.js';
 import { pagesToPdf, download, safeFileName, offerFile } from '../render/pdf.js';
 
-const FULL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 const pad = (n) => String(n).padStart(2, '0');
 
 // Bản scan mới: tạo rồi mở camera ngay
@@ -32,17 +32,13 @@ export async function addFiles(doc, files, onProgress, seq = null, hint = null) 
   let added = 0;
   for (const f of files) {
     onProgress?.(`Xử lý trang ${added + 1}/${files.length}...`);
-    const c = await blobToCanvas(f, CAPTURE_SIDE);
+    // f: ảnh (File) hoặc canvas camera vừa chụp (khỏi nén JPEG rồi giải nén lại)
+    const made = await makePage(f, { hintCorners: hint?.corners, filter: getScanFilter() });
     const pg = {
-      id: uid(), projectId: doc.id, order: seq.next++,
-      original: await canvasToBlob(c, 'image/jpeg', ORIGINAL_QUALITY), rotation: 0,
-      corners: detectPaperQuad(c)?.quad || hint?.corners || FULL,
-      filter: getScanFilter(), createdAt: Date.now(),
+      id: uid(), projectId: doc.id, order: seq.next++, rotation: 0,
+      original: made.original, corners: made.corners, filter: getScanFilter(), createdAt: Date.now(),
+      processed: made.processed, thumb: made.thumb,
     };
-    c.width = c.height = 1;
-    const pc = await processPage(pg);
-    pg.processed = await canvasToBlob(pc, 'image/jpeg', PAGE_QUALITY);
-    pg.thumb = await canvasToBlob(scaleCanvas(pc, 360), 'image/jpeg', 0.7);
     pg.updatedAt = Date.now();
     await put('pages', pg);
     added++;
@@ -95,6 +91,14 @@ export async function renderDoc(id) {
     offerFile(file, { title: `${doc.name} · ${pages.length} trang` });
   };
   const save = async () => download(await getPdf(), fileName());
+  // Ảnh gốc chưa cắt của mọi trang trong một file PDF: gửi cho người làm app khi trang bị cắt sai
+  const saveOriginals = async () => {
+    const b = busy('Đang gom ảnh gốc...');
+    try {
+      const blob = await pagesToPdf(pages.map((p) => ({ ...p, processed: p.original })), { title: doc.name + ' (ảnh gốc)' });
+      download(new File([blob], safeFileName(doc.name) + ' - anh goc.pdf', { type: 'application/pdf' }), safeFileName(doc.name) + ' - anh goc.pdf');
+    } finally { b.done(); }
+  };
 
   const addImages = async () => {
     const files = await pickFiles({ accept: 'image/*', multiple: true });
@@ -145,6 +149,7 @@ export async function renderDoc(id) {
             h('button', { class: 'mini', 'aria-label': 'Xuống sau', onclick: () => move(i, 1), disabled: i === pages.length - 1 }, '›'),
             h('button', { class: 'btn small', onclick: edit }, '✎ Sửa')));
       })),
+      pages.length ? h('p', { class: 'center' }, h('button', { class: 'btn small', onclick: saveOriginals }, '⬇ Tải ảnh gốc (chưa cắt) để báo lỗi')) : null,
       pages.length ? h('div', { class: 'sticky-actions' },
         h('button', { class: 'btn big', onclick: save }, '⬇  Tải PDF'),
         h('button', { class: 'btn primary big', onclick: send }, '📤  Gửi')) : null,

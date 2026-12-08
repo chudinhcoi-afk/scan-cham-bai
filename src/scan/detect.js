@@ -229,7 +229,7 @@ function quickScore(q, lines, w, h) {
     const P = l.pos[k1] - l.pos[k0], N = l.neg[k1] - l.neg[k0], O = l.out[k1] - l.out[k0], Rd = l.rid[k1] - l.rid[k0];
     const PF = l.posF[k1] - l.posF[k0], NF = l.negF[k1] - l.negF[k0];
     const brighterInside = outwardPlus ? P : N, darkerInside = outwardPlus ? NF : PF;
-    const side = (Math.max(brighterInside, darkerInside * 0.7, Rd * RIDGE_W) + O * 0.45) / total;
+    const side = (Math.max(brighterInside, darkerInside * 0.7, Rd * RIDGE_W) + O * 0.35) / total;
     outAll += O / total;
     sum += side; min = Math.min(min, side);
   }
@@ -270,7 +270,7 @@ function contrastScore(q, ctx, N) {
       if (diff > Tc) pos++; else if (diff < -Tc && darkStays(ctx, x, y, -nx, -ny, d)) neg++;
       if (ridgeAt(ctx, x, y, nx, ny, d) > Tc) rid++;
     }
-    const side = (Math.max(pos, neg * 0.7, rid * RIDGE_W) + out * 0.45) / (cnt + out);
+    const side = (Math.max(pos, neg * 0.7, rid * RIDGE_W) + out * 0.35) / (cnt + out);
     sides.push(side);
     outAll += out / (cnt + out);
     sum += side; min = Math.min(min, side);
