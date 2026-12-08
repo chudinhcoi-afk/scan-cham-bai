@@ -129,14 +129,19 @@ export async function renderDoc(id) {
         h('button', { class: 'btn primary big', onclick: () => openCamera(doc, pages.length) }, pages.length ? '📷  Chụp thêm' : '📷  Chụp'),
         h('button', { class: 'btn big', onclick: addImages }, '🖼  Thêm ảnh')),
       pages.length
-        ? h('p', { class: 'muted small' }, `${pages.length} trang. Chạm vào trang để chỉnh góc, xoay, đổi màu hoặc xoá; ‹ › để đổi thứ tự.`)
+        ? h('p', { class: 'muted small' }, `${pages.length} trang — xem lại kết quả bên dưới. Trang nào cắt sai hoặc chưa rõ thì bấm "✎ Sửa".`)
         : h('p', { class: 'empty' }, 'Chưa có trang nào. Bấm "Chụp": mỗi lần bấm nút tròn là thêm một trang, xong bấm "Xong".'),
-      h('div', { class: 'thumb-grid' }, pages.map((p, i) => h('div', { class: 'thumb' },
-        h('img', { src: URL.createObjectURL(p.thumb || p.processed || p.original), loading: 'lazy', alt: `Trang ${i + 1}`, onclick: () => (location.hash = `#/p/${id}/page/${p.id}`) }),
-        h('div', { class: 'thumb-bar' },
-          h('button', { class: 'mini', onclick: () => move(i, -1), disabled: i === 0 }, '‹'),
-          h('span', {}, `${i + 1}`),
-          h('button', { class: 'mini', onclick: () => move(i, 1), disabled: i === pages.length - 1 }, '›'))))),
+      // Kết quả từng trang, cỡ lớn (đúng như trong PDF)
+      h('div', { class: 'result-list' }, pages.map((p, i) => {
+        const edit = () => (location.hash = `#/p/${id}/page/${p.id}`);
+        return h('figure', { class: 'result' },
+          h('img', { src: URL.createObjectURL(p.processed || p.thumb || p.original), loading: 'lazy', decoding: 'async', alt: `Trang ${i + 1}`, onclick: edit }),
+          h('figcaption', {},
+            h('button', { class: 'mini', 'aria-label': 'Lên trước', onclick: () => move(i, -1), disabled: i === 0 }, '‹'),
+            h('span', {}, `Trang ${i + 1}/${pages.length}`),
+            h('button', { class: 'mini', 'aria-label': 'Xuống sau', onclick: () => move(i, 1), disabled: i === pages.length - 1 }, '›'),
+            h('button', { class: 'btn small', onclick: edit }, '✎ Sửa')));
+      })),
       pages.length ? h('div', { class: 'sticky-actions' },
         h('button', { class: 'btn big', onclick: save }, '⬇  Tải PDF'),
         h('button', { class: 'btn primary big', onclick: send }, '📤  Gửi')) : null,

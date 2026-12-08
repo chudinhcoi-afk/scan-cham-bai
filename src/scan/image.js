@@ -223,7 +223,7 @@ export function applyFilter(src, mode) {
   const d = img.data;
   if (mode === 'magic' || mode === 'gray') {
     cleanDocument(d, background(src), mode === 'gray');
-    sharpen(d, w, h, 0.65);
+    sharpen(d, w, h, 0.8);
   } else if (mode === 'bw') {
     adaptiveThreshold(d, w, h);
   }
@@ -233,13 +233,30 @@ export function applyFilter(src, mode) {
 
 // Làm sạch kiểu máy scan: chia cho nền (khử bóng, ánh sáng không đều) -> giấy trắng tinh,
 // mực đậm hơn, giữ màu mực (xanh, đỏ, tím) nhưng bỏ ám màu của giấy / đèn.
+// Điểm đen lấy theo độ đậm thật của nét mực trên trang: bút bi nhạt, bút chì cũng thành nét đậm, rõ.
 // Nền trắng tuyệt đối còn giúp file JPEG nhỏ đi nhiều.
 function cleanDocument(d, bg, gray) {
-  const WP = 228, BP = 50; // điểm trắng / đen sau khi chia nền
+  const WP = 240; // sáng hơn mức này (sau khi chia nền) là giấy
+  const lum = (i) => Math.min(255, (d[i] / Math.max(bg[i], 1)) * 255) * 0.299
+    + Math.min(255, (d[i + 1] / Math.max(bg[i + 1], 1)) * 255) * 0.587
+    + Math.min(255, (d[i + 2] / Math.max(bg[i + 2], 1)) * 255) * 0.114;
+  // Lượt 1: độ sáng của các điểm mực -> điểm đen = mức đậm của 15% điểm mực tối nhất
+  const hist = new Uint32Array(256);
+  let inkCount = 0;
+  for (let i = 0; i < d.length; i += 16) { // lấy mẫu 1/4 số điểm là đủ
+    const L = lum(i);
+    if (L < WP - 15) { hist[L | 0]++; inkCount++; }
+  }
+  let BP = 60;
+  if (inkCount > d.length / 16 * 0.002) {
+    let acc = 0, k = 0;
+    while (k < 255 && (acc += hist[k]) < inkCount * 0.15) k++;
+    BP = Math.min(140, Math.max(30, k));
+  }
   const curve = new Uint8ClampedArray(256);
   for (let v = 0; v < 256; v++) {
     const t = Math.min(1, Math.max(0, (v - BP) / (WP - BP)));
-    curve[v] = Math.round(255 * Math.pow(t, 1.35)); // gamma > 1: nét mảnh / bút chì đậm lên
+    curve[v] = Math.round(255 * Math.pow(t, 1.8)); // gamma > 1: nét mảnh, bút nhạt đậm lên
   }
   for (let i = 0; i < d.length; i += 4) {
     const r = Math.min(255, (d[i] / Math.max(bg[i], 1)) * 255);
