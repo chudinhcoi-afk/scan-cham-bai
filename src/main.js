@@ -18,24 +18,27 @@ async function route() {
   }
 }
 
-// Luôn toàn màn hình. App đã thêm vào màn hình chính thì manifest lo (Android: toàn màn hình;
-// iPhone không cho web app ẩn thanh trạng thái, chỉ tràn nền lên dưới thanh đó).
-// Mở bằng trình duyệt trên điện thoại: xin toàn màn hình ở mỗi lần chạm nếu đang bị thoát
-// (trình duyệt chỉ cho phép trong một lần chạm; mở camera/bảng chia sẻ có thể làm thoát).
+// Luôn toàn màn hình. Điện thoại chỉ cho vào toàn màn hình trong một lần chạm, nên mỗi lần chạm
+// mà đang không toàn màn hình thì xin lại: mở bằng trình duyệt, app đã thêm ra màn hình chính
+// nhưng đang chạy dạng cửa sổ thường (Android cập nhật app sau khi đổi tên/biểu tượng có thể
+// mở lại như vậy), hoặc vừa thoát ra vì mở camera, bảng chia sẻ, tải file.
+// iPhone không cho trang web toàn màn hình: mở từ biểu tượng ở màn hình chính thì không có thanh
+// trình duyệt, nền tràn lên dưới thanh trạng thái (manifest + apple-mobile-web-app-capable).
 function keepFullscreen() {
-  const installed = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone;
   const touch = matchMedia('(pointer: coarse)').matches;
   const el = document.documentElement;
   const request = el.requestFullscreen || el.webkitRequestFullscreen;
-  if (installed || !touch || !request) return;
+  if (!touch || !request) return;
   const enter = () => {
     if (document.fullscreenElement || document.webkitFullscreenElement) return;
+    if (matchMedia('(display-mode: fullscreen)').matches) return; // app đã toàn màn hình theo manifest
     try {
       const p = request.call(el, { navigationUI: 'hide' });
       p?.catch?.(() => {});
     } catch {}
   };
   document.addEventListener('pointerup', enter, { passive: true });
+  document.addEventListener('click', enter, { passive: true });
 }
 keepFullscreen();
 
